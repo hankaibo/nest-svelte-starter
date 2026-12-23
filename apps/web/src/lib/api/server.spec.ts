@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RequestEvent } from '@sveltejs/kit';
+import type { ApiError } from './client';
 
 function createEvent(fetchImpl: typeof fetch, cookie = '') {
 	return {
@@ -19,7 +20,6 @@ describe('serverApi()', () => {
 
 	it('calls event.fetch with same-origin API base by default', async () => {
 		const { serverApi } = await import('./server');
-		const { ApiError } = await import('./client');
 		const event = createEvent(() => Promise.resolve(new Response(JSON.stringify({ ok: true }))));
 
 		await expect(serverApi<{ ok: boolean }>(event, '/health')).resolves.toEqual({ ok: true });
@@ -32,7 +32,6 @@ describe('serverApi()', () => {
 	it('forwards cookie and origin for absolute cross-origin API base', async () => {
 		vi.doMock('$app/env/public', () => ({ PUBLIC_API_BASE: 'https://api.example.com/api/v1' }));
 		const { serverApi } = await import('./server');
-		const { ApiError } = await import('./client');
 		const event = createEvent(
 			() => Promise.resolve(new Response(JSON.stringify({ id: '1', title: 'ok' }))),
 			'__Host-sid=abc'
@@ -57,11 +56,15 @@ describe('serverApi()', () => {
 
 	it('turns backend error envelopes into ApiError', async () => {
 		const { serverApi } = await import('./server');
-		const { ApiError } = await import('./client');
+		const { ApiError: ApiErrorClass } = await import('./client');
 		const event = createEvent(() =>
 			Promise.resolve(
 				new Response(
-					JSON.stringify({ statusCode: 422, message: 'Validation failed', errors: { title: '必填' } }),
+					JSON.stringify({
+						statusCode: 422,
+						message: 'Validation failed',
+						errors: { title: '必填' }
+					}),
 					{ status: 422 }
 				)
 			)
@@ -71,14 +74,13 @@ describe('serverApi()', () => {
 			(caught: unknown) => caught
 		);
 
-		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toBeInstanceOf(ApiErrorClass);
 		expect((error as ApiError).status).toBe(422);
 		expect((error as ApiError).errors).toEqual({ title: '必填' });
 	});
 
 	it('returns undefined on 204', async () => {
 		const { serverApi } = await import('./server');
-		const { ApiError } = await import('./client');
 		const event = createEvent(() => Promise.resolve(new Response(null, { status: 204 })));
 
 		await expect(serverApi<void>(event, '/notes/1', { method: 'DELETE' })).resolves.toBeUndefined();
@@ -86,11 +88,11 @@ describe('serverApi()', () => {
 
 	it('maps fetch failure to ApiError with status 0', async () => {
 		const { serverApi } = await import('./server');
-		const { ApiError } = await import('./client');
+		const { ApiError: ApiErrorClass } = await import('./client');
 		const event = createEvent(() => Promise.reject(new TypeError('fetch failed')));
 
 		const error = await serverApi(event, '/health').catch((caught: unknown) => caught);
-		expect(error).toBeInstanceOf(ApiError);
+		expect(error).toBeInstanceOf(ApiErrorClass);
 		expect((error as ApiError).status).toBe(0);
 	});
 });

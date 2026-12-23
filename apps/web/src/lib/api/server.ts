@@ -34,7 +34,7 @@ export async function serverApi<T>(
 		if (cookie) {
 			requestHeaders['cookie'] = cookie;
 		}
-		if (method !== 'GET' && method !== 'HEAD') {
+		if (method !== 'GET') {
 			requestHeaders['origin'] = event.url.origin;
 		}
 	}

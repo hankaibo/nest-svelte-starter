@@ -1,4 +1,4 @@
-import type { Handle } from '@sveltejs/kit/hooks';
+import type { Handle, HandleServerError } from '@sveltejs/kit/hooks';
 import { API_PROXY_TARGET } from '$app/env/private';
 
 /**
@@ -67,4 +67,13 @@ export const handle: Handle = async ({ event, resolve }) => {
 	}
 
 	return new Response(upstream.body, { status: upstream.status, headers: responseHeaders });
+};
+
+/** Expected SvelteKit/API errors keep their user-facing message; unexpected errors are logged and hidden. */
+export const handleError: HandleServerError = ({ kind, error, event }) => {
+	if (kind !== 'unknown') {
+		return { message: error.message };
+	}
+	console.error('[web:server]', event.url.pathname, error);
+	return { message: '服务器开小差了，请稍后再试' };
 };

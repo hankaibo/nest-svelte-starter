@@ -90,7 +90,9 @@ describe('parseApiResponse()', () => {
 	});
 
 	it('joins array messages into one ApiError message', async () => {
-		const response = new Response(JSON.stringify({ message: ['第一行', '第二行'] }), { status: 400 });
+		const response = new Response(JSON.stringify({ message: ['第一行', '第二行'] }), {
+			status: 400
+		});
 		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(ApiError);
 		expect((error as ApiError).status).toBe(400);

@@ -87,9 +87,7 @@ describe('toActionFailure()', () => {
 
 describe('toJsonError()', () => {
 	it('returns the backend error envelope for ApiError', async () => {
-		const response = toJsonError(
-			new ApiError('Validation failed', 422, { title: '标题不能为空' })
-		);
+		const response = toJsonError(new ApiError('Validation failed', 422, { title: '标题不能为空' }));
 
 		expect(response.status).toBe(422);
 		await expect(response.json()).resolves.toEqual({
