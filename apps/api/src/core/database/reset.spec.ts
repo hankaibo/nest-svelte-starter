@@ -1,7 +1,7 @@
 import { integer, pgTable } from 'drizzle-orm/pg-core';
 import { describe, expect, it } from 'vitest';
 import * as schema from './schema/index.js';
-import { assertResetAllowed, buildResetStatements, targetDatabaseName } from './reset.js';
+import { assertResetAllowed, buildResetStatements, runReset, targetDatabaseName } from './reset.js';
 
 describe('db:reset guards', () => {
   it('allows a confirmed non-production reset', () => {
@@ -37,6 +37,22 @@ describe('db:reset statements', () => {
     expect(sql).toContain('nest_outbox.dead_letters');
     expect(sql).toContain('RESTART IDENTITY CASCADE');
     expect(sql).not.toContain('migrations');
+  });
+});
+
+describe('db:reset order', () => {
+  it('applies pending migrations before truncating data', async () => {
+    const calls: string[] = [];
+    await runReset(
+      async (statement) => {
+        calls.push(statement);
+      },
+      async () => {
+        calls.push('migrate');
+      },
+      ['TRUNCATE public.users'],
+    );
+    expect(calls).toEqual(['migrate', 'TRUNCATE public.users']);
   });
 });
 

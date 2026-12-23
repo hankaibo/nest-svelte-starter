@@ -40,6 +40,18 @@ export function targetDatabaseName(url: string): string {
   return name;
 }
 
+/** Migrate first so a fresh or partially-migrated database can be reset without failing on missing tables. */
+export async function runReset(
+  execute: (statement: string) => Promise<unknown>,
+  applyMigrations: () => Promise<unknown>,
+  statements: string[],
+): Promise<void> {
+  await applyMigrations();
+  for (const statement of statements) {
+    await execute(statement);
+  }
+}
+
 async function main() {
   assertResetAllowed(process.env, process.argv.slice(2));
 
@@ -49,12 +61,14 @@ async function main() {
   console.log(`[reset] truncating data in database ${targetDatabaseName(connectionString)}`);
   const pool = new pg.Pool({ connectionString, max: 1 });
   try {
-    for (const statement of buildResetStatements(schema)) {
-      await pool.query(statement);
-    }
-    await migrate(drizzle(pool, { schema, casing: 'snake_case' }), {
-      migrationsFolder: resolve(import.meta.dirname, '../../../drizzle'),
-    });
+    await runReset(
+      (statement) => pool.query(statement),
+      () =>
+        migrate(drizzle(pool, { schema, casing: 'snake_case' }), {
+          migrationsFolder: resolve(import.meta.dirname, '../../../drizzle'),
+        }),
+      buildResetStatements(schema),
+    );
     console.log('[reset] done (migrations applied; seed with `pnpm db:seed` if desired)');
   } finally {
     await pool.end();
