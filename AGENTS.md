@@ -40,7 +40,7 @@
   - API 输入校验用 `src/shared/zod-validation.pipe.ts`（`zBody(schema)`），错误响应保持 `422 + { statusCode, message: 'Validation failed', errors: Record<string,string> }`。
   - 环境变量/配置在 `src/core/config/app.config.ts` 做 Zod fail-fast；生产环境拒绝占位 `AUTH_JWT_SECRET`，`STORAGE_DRIVER=oss` 时要求 OSS 必填项。
 - **存储**：使用官方 `@nestjs/storage`（`StorageModule` 封装）。`STORAGE_DRIVER=local` 用 `LocalDisk`（`STORAGE_LOCAL_DIR`）；`STORAGE_DRIVER=oss` 用 `S3Disk` 对接阿里云 OSS（S3 兼容 endpoint/AK/SK），`OSS_CDN_BASE_URL` 可作为 public URL/CDN 基址。
-- **HTTP/运维**：全局前缀 `/api`（URI version v1）；Swagger `/docs`（非 prod/test）；`GET /api/v1/health` DB down 返回 503；`bootstrap.ts` 启用 helmet/CORS/CSRF（trustedOrigins=WEB_ORIGIN）并按 `TRUST_PROXY` 设置 Express trust proxy。
+- **HTTP/运维**：全局前缀 `/api`（URI version v1）；Swagger `/docs`（非 prod/test）；`GET /api/v1/health` DB down 返回 503；`bootstrap.ts` 启用 helmet/CORS/CSRF（trustedOrigins=WEB_ORIGINS）并按 `TRUST_PROXY` 设置 Express trust proxy。
 - **e2e**：`test/app.e2e-spec.ts` 启动前用 Drizzle migrate；`__Host-` Secure Cookie 在 supertest http 下不自动回传，测试使用手写 cookie jar。
 
 ## 前端（apps/web）约定
