@@ -1,0 +1,30 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm 11+/12 的供应链策略与构建脚本白名单（参考 forever-missed-nestjs）
+allowBuilds:
+  '@nestjs/core': true
+  '@parcel/watcher': true
+  '@scarf/scarf': false
+  '@swc/core': true
+  '@tailwindcss/oxide': true
+  esbuild: true
+  workerd: true
+  sharp: true
+  unrs-resolver: true
+
+minimumReleaseAgeExclude:
+  - '@nestjs/authentication@1.1.0'
+  - '@nestjs/authorization@1.0.0'
+  - '@nestjs/cli@12.1.0'
+  - '@nestjs/common@12.7.6'
+  - '@nestjs/config@12.1.2'
+  - '@nestjs/core@12.7.6'
+  - '@nestjs/mail@1.0.1'
+  - '@nestjs/outbox@1.0.1'
+  - '@nestjs/platform-express@12.7.6'
+  - '@nestjs/schedule@12.0.5'
+  - '@nestjs/schematics@12.1.0'
+  - '@nestjs/swagger@12.2.0'
+  - '@nestjs/testing@12.7.6'
