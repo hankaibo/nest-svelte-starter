@@ -3,7 +3,7 @@
 	import { goto } from '$app/navigation';
 	import { auth } from '#lib/auth.svelte.js';
 	import AccountPanel from '#lib/components/account-panel.svelte';
-	import NotesPanel from '#lib/components/notes-panel.svelte';
+	import AdminUsersPanel from '#lib/components/admin-users-panel.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -16,7 +16,7 @@
 </script>
 
 <svelte:head>
-	<title>仪表盘 · Nest × Svelte Starter</title>
+	<title>后台管理 · Nest × Svelte Starter</title>
 </svelte:head>
 
 {#if auth.loading}
@@ -38,9 +38,7 @@
 				<h1 class="text-2xl font-semibold tracking-tight">
 					你好，{auth.user.displayName || auth.user.email.split('@')[0]}
 				</h1>
-				<p class="mt-1 text-sm text-muted-foreground">
-					这里是你登录后的示例工作台：笔记 CRUD、账号资料与会话管理。
-				</p>
+				<p class="mt-1 text-sm text-muted-foreground">维护控制台：管理用户与账号会话。</p>
 			</div>
 			<div class="flex items-center gap-2">
 				<Badge variant={auth.user.emailVerified ? 'default' : 'outline'}>
@@ -51,7 +49,7 @@
 		</div>
 
 		<div class="grid items-start gap-6 lg:grid-cols-[1fr_20rem]">
-			<NotesPanel />
+			<AdminUsersPanel />
 			<AccountPanel />
 		</div>
 	</div>

@@ -1,3 +1,5 @@
+import type { AuthUser } from '@starter/contracts';
+
 export type {
 	AuthUser,
 	SessionInfo,
@@ -7,5 +9,14 @@ export type {
 	SignUpInput,
 	UpdateProfileInput,
 	CreateNoteInput,
-	UpdateNoteInput
+	UpdateNoteInput,
+	AdminUsersQuery,
+	UpdateUserRolesInput,
+	SetUserStatusInput
 } from '@starter/contracts';
+
+export type UserRole = 'user' | 'admin';
+
+export interface AdminUserRecord extends AuthUser {
+	disabledAt: string | null;
+}

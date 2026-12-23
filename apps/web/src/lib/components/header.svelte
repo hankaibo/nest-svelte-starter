@@ -60,7 +60,7 @@
 						? 'bg-muted font-medium'
 						: 'text-muted-foreground hover:text-foreground'}"
 				>
-					仪表盘
+					后台管理
 				</a>
 			{/if}
 		</nav>
@@ -92,7 +92,7 @@
 						</DropdownMenu.Label>
 						<DropdownMenu.Separator />
 						<DropdownMenu.Item onSelect={() => goto(resolve('/(app)/dashboard'))}>
-							仪表盘
+							后台管理
 						</DropdownMenu.Item>
 						<DropdownMenu.Item variant="destructive" disabled={loggingOut} onSelect={handleLogout}>
 							{loggingOut ? '正在退出…' : '退出登录'}
