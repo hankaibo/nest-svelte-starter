@@ -17,7 +17,9 @@
 				{page.status === 404 ? '页面不存在' : '页面出错了'}
 			</Card.Title>
 			<Card.Description>
-				{page.error?.message ?? '请求未能完成，请稍后再试。'}
+				{page.status === 404
+					? '你访问的页面不存在或已被移除。'
+					: (page.error?.message ?? '请求未能完成，请稍后再试。')}
 			</Card.Description>
 		</Card.Header>
 		<Card.Footer class="justify-center">

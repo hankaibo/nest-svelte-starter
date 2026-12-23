@@ -13,6 +13,11 @@ const isAbsoluteApiBase = /^https?:\/\//.test(API_BASE);
  * Server-side counterpart of `api()` for `load`, form actions and `+server` handlers.
  * Uses SvelteKit's enhanced `event.fetch`; for cross-origin `PUBLIC_API_BASE` it
  * explicitly forwards the session cookie and the browser Origin for CSRF checks.
+ *
+ * Limitation: SvelteKit's `event.fetch` only propagates `set-cookie` for same-origin
+ * (or internal) requests. When `PUBLIC_API_BASE` is absolute cross-origin, do NOT use
+ * `serverApi` for login/logout/refresh — use the browser `api()` or the same-origin
+ * `/api/v1` gateway so the session cookie can be set on the browser.
  */
 export async function serverApi<T>(
 	event: RequestEvent,
@@ -31,10 +36,10 @@ export async function serverApi<T>(
 	}
 	if (isAbsoluteApiBase) {
 		const cookie = event.request.headers.get('cookie');
-		if (cookie) {
+		if (cookie && !requestHeaders['cookie']) {
 			requestHeaders['cookie'] = cookie;
 		}
-		if (method !== 'GET') {
+		if (method !== 'GET' && !requestHeaders['origin']) {
 			requestHeaders['origin'] = event.url.origin;
 		}
 	}

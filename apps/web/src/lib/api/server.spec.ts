@@ -54,6 +54,30 @@ describe('serverApi()', () => {
 		);
 	});
 
+	it('preserves caller-supplied cookie and origin headers', async () => {
+		vi.doMock('$app/env/public', () => ({ PUBLIC_API_BASE: 'https://api.example.com/api/v1' }));
+		const { serverApi } = await import('./server');
+		const event = createEvent(
+			() => Promise.resolve(new Response(JSON.stringify({ ok: true }))),
+			'__Host-sid=abc'
+		);
+
+		await serverApi(event, '/notes', {
+			method: 'POST',
+			headers: { cookie: 'custom=1', origin: 'https://custom.example.com' }
+		});
+
+		expect(event.fetch).toHaveBeenCalledWith(
+			'https://api.example.com/api/v1/notes',
+			expect.objectContaining({
+				headers: expect.objectContaining({
+					cookie: 'custom=1',
+					origin: 'https://custom.example.com'
+				})
+			})
+		);
+	});
+
 	it('turns backend error envelopes into ApiError', async () => {
 		const { serverApi } = await import('./server');
 		const { ApiError: ApiErrorClass } = await import('./client');
@@ -94,5 +118,14 @@ describe('serverApi()', () => {
 		const error = await serverApi(event, '/health').catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(ApiErrorClass);
 		expect((error as ApiError).status).toBe(0);
+	});
+
+	it('rethrows AbortError unchanged', async () => {
+		const { serverApi } = await import('./server');
+		const abort = new DOMException('aborted', 'AbortError');
+		const event = createEvent(() => Promise.reject(abort));
+
+		const error = await serverApi(event, '/health').catch((caught: unknown) => caught);
+		expect(error).toBe(abort);
 	});
 });
