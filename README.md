@@ -130,7 +130,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | `pnpm dev:api` / `pnpm dev:web` | 单独启动某一端 |
 | `pnpm build` | 构建 API 与 Web |
 | `pnpm check` | 类型检查（API tsc + Web svelte-check） |
-| `pnpm lint` | API ESLint；Web Prettier check + ESLint |
+| `pnpm lint` | API oxlint；Web Prettier check + oxlint |
 | `pnpm format` | 两端 Prettier 格式化 |
 | `pnpm test` | 单元测试（API + Web） |
 | `pnpm test:e2e` | API e2e（需要 `TEST_DATABASE_URL`） |

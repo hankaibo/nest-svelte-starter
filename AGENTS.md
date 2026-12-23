@@ -48,7 +48,7 @@
 - SvelteKit 3（注意与 SvelteKit 2 差异）：
   - `Handle` 类型来自 `@sveltejs/kit/hooks`。
   - 环境变量用 `src/env.ts` + `defineEnvVars()`（`@sveltejs/kit/env`），服务端通过 `$app/env/private` 读取。
-  - 导航必须用 `resolve()`（`$app/paths`）并传入带路由组的类型化路由 ID（如 `resolve('/(auth)/login')`、`resolve('/(app)/dashboard')`）；运行时拼接 query 的地方加定向 eslint-disable。
+  - 导航必须用 `resolve()`（`$app/paths`）并传入带路由组的类型化路由 ID（如 `resolve('/(auth)/login')`、`resolve('/(app)/dashboard')`）；运行时拼接 query 等确需偏离的地方加定向注释说明。
   - SvelteKit 配置在 `vite.config.js` 的 `sveltekit({ adapter, ... })`，不要新增 `svelte.config.js`（SvelteKit 3 会报错）。
 - 部署：默认 `@sveltejs/adapter-cloudflare`。开发态 Vite 代理 `/api`（`changeOrigin:false`，保持 Origin 以通过 API CSRF）；`hooks.server.ts` 提供 Node/同源场景下的 `/api` 转发与 `set-cookie` 透传。
 - `#lib` 别名：`#lib/* -> ./src/lib/*`。TS 导入带 `.js`/`.svelte` 扩展名（目录组件用 `/index.js`）。

@@ -10,7 +10,6 @@
 
 	$effect(() => {
 		if (!auth.loading && !auth.user) {
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve 结果后拼接了运行时 query
 			void goto(resolve('/(auth)/login') + '?redirect=/dashboard', { replaceState: true });
 		}
 	});

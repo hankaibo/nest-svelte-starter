@@ -28,7 +28,7 @@
 			const user = await authApi.signIn({ email, password });
 			auth.setUser(user);
 			toast.success(`欢迎回来，${user.displayName || user.email}`);
-			// eslint-disable-next-line svelte/no-navigation-without-resolve -- redirect 已经过 safeRedirect 校验，只允许站内路径
+			// redirect 已经过 safeRedirect 校验，只允许站内路径
 			await goto(safeRedirect(page.url.searchParams.get('redirect')));
 		} catch (error) {
 			if (error instanceof ApiError) {
