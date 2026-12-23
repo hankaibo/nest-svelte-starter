@@ -10,6 +10,8 @@ import { resolve } from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
+import { AuthService } from '../src/modules/auth/auth.service.js';
+import { AppPasswordResetHandler } from '../src/modules/auth/handlers/password-reset.handler.js';
 import { configureApp } from '../src/bootstrap.js';
 
 const WEB_ORIGIN = 'http://localhost:5180';
@@ -347,6 +349,37 @@ describe('API (e2e)', () => {
       expect(signedIn.status).toBe(200);
     });
 
+    it('keeps a reset that loses the race against a disable from signing in', async () => {
+      await signUp();
+      cookieJar = '';
+      await anonymous('post', '/api/v1/auth/password/forgot', { email: 'ada@example.com' });
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThan(1));
+      const token = tokenFrom(sent.at(-1)?.text);
+
+      // The account is disabled after the handler found it, before the reset completes.
+      const handler = app.get(AppPasswordResetHandler);
+      const found = await handler.findUser('ada@example.com');
+      await pool.query("UPDATE users SET disabled_at = now() WHERE email = 'ada@example.com'");
+      vi.spyOn(handler, 'findUser').mockResolvedValueOnce(found);
+
+      const newPassword = 'a raced passphrase';
+      expect(
+        (await anonymous('post', '/api/v1/auth/password/reset', { token, password: newPassword })).status,
+      ).toBe(400);
+
+      await pool.query("UPDATE users SET disabled_at = NULL WHERE email = 'ada@example.com'");
+      const signedIn = await anonymous('post', '/api/v1/auth/sign-in', {
+        email: 'ada@example.com',
+        password: newPassword,
+      });
+      expect(signedIn.status).toBe(200);
+      const sessions = await request(app.getHttpServer())
+        .get('/api/v1/auth/sessions')
+        .set('Origin', WEB_ORIGIN)
+        .set('Cookie', signedIn.headers['set-cookie'][0].split(';')[0]);
+      expect(sessions.body).toHaveLength(1);
+    });
+
     it('refuses a magic link for an account disabled after the link was sent', async () => {
       await asUser('post', '/api/v1/auth/magic-link', { email: 'grace@example.com' });
       await vi.waitFor(() => expect(sent).toHaveLength(1));
@@ -579,6 +612,27 @@ describe('API (e2e)', () => {
         "SELECT count(*)::int AS n FROM users WHERE roles @> '{admin}' AND disabled_at IS NULL",
       );
       expect(active.rows[0].n).toBe(1);
+    });
+
+    it('reports a disable as done even when revoking its sessions fails', async () => {
+      const { userId, userJar, adminJar } = await setupUsers();
+      const auth = app.get(AuthService);
+      vi.spyOn(auth, 'signOutEverywhere').mockRejectedValueOnce(new Error('revocation store down'));
+
+      cookieJar = adminJar;
+      const res = await asUser('patch', `/api/v1/admin/users/${userId}/status`, { disabled: true });
+      expect(res.status).toBe(200);
+      expect(res.body.disabledAt).not.toBeNull();
+
+      cookieJar = userJar;
+      expect((await asUser('get', '/api/v1/auth/me')).status).toBe(401);
+    });
+
+    it('matches search text literally, not as LIKE wildcards', async () => {
+      await setupUsers();
+      expect((await asUser('get', '/api/v1/admin/users?search=%25')).body.total).toBe(0);
+      expect((await asUser('get', '/api/v1/admin/users?search=_')).body.total).toBe(0);
+      expect((await asUser('get', '/api/v1/admin/users?search=ada@example.com')).body.total).toBe(1);
     });
 
     it('answers 404 for unknown users', async () => {

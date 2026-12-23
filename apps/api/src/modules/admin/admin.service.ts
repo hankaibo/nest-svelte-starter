@@ -76,7 +76,12 @@ export class AdminService {
       return updated;
     });
     if (disabled) {
-      await this.authService.signOutEverywhere(targetId);
+      try {
+        await this.authService.signOutEverywhere(targetId);
+      } catch (error) {
+        // Disabling already blocks access through providers and sign-in; revocation is best-effort.
+        void error;
+      }
     }
     return user;
   }

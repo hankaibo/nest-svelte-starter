@@ -9,6 +9,8 @@ export type DbExecutor = DrizzleDb | Parameters<Parameters<DrizzleDb['transactio
 
 export const normalizeEmail = (email: string): string => email.trim().normalize('NFC').toLowerCase();
 
+const escapeLike = (value: string): string => value.replace(/[\\%_]/g, '\\$&');
+
 function toAuthUser(row: UserRow): AuthUser {
   return {
     id: row.id,
@@ -70,9 +72,8 @@ export class UsersRepository {
     search?: string;
   }): Promise<[AdminUserRecord[], number]> {
     const term = query.search?.trim();
-    const where = term
-      ? or(ilike(users.email, `%${term}%`), ilike(users.displayName, `%${term}%`))
-      : undefined;
+    const pattern = term ? `%${escapeLike(term)}%` : undefined;
+    const where = pattern ? or(ilike(users.email, pattern), ilike(users.displayName, pattern)) : undefined;
     const [rows, [{ count }]] = await Promise.all([
       this.db
         .select()

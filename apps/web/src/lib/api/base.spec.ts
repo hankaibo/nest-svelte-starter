@@ -12,4 +12,12 @@ describe('resolveApiBase()', () => {
 			'https://api-demo.mypandora.cn/api/v1'
 		);
 	});
+
+	it('rejects an absolute-looking value without a scheme', () => {
+		expect(() => resolveApiBase('api-demo.mypandora.cn/api/v1')).toThrow(/absolute http\(s\) URL/);
+	});
+
+	it('accepts the same-origin path', () => {
+		expect(resolveApiBase('/api/v1/')).toBe('/api/v1');
+	});
 });

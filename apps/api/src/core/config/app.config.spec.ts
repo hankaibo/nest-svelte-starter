@@ -65,6 +65,28 @@ describe('loadAppConfig', () => {
     }
   });
 
+  it('rejects WEB_ORIGINS entries that are not bare http(s) origins', () => {
+    for (const bad of ['https://a.mypandora.cn/app', 'admin.mypandora.cn', 'ftp://a.mypandora.cn']) {
+      const previous = { ...process.env };
+      Object.assign(process.env, baseEnv(), { WEB_ORIGINS: bad });
+      try {
+        expect(() => loadAppConfig()).toThrow(/WEB_ORIGINS/);
+      } finally {
+        process.env = previous;
+      }
+    }
+  });
+
+  it('lowercases WEB_ORIGINS entries', () => {
+    const previous = { ...process.env };
+    Object.assign(process.env, baseEnv(), { WEB_ORIGINS: 'HTTPS://Admin.MyPandora.cn' });
+    try {
+      expect(loadAppConfig().webOrigins).toEqual(['https://admin.mypandora.cn']);
+    } finally {
+      process.env = previous;
+    }
+  });
+
   it('falls back to the local web origin when WEB_ORIGINS is blank', () => {
     const previous = { ...process.env };
     Object.assign(process.env, baseEnv(), { WEB_ORIGINS: ' , ' });

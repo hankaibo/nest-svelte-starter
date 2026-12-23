@@ -98,11 +98,32 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
 }
 
 function parseOrigins(value: string | undefined, fallback: string): string[] {
-  const origins = (value ?? '')
+  const entries = (value ?? '')
     .split(',')
-    .map((origin) => origin.trim().replace(/\/$/, ''))
+    .map((origin) => origin.trim())
     .filter(Boolean);
-  return origins.length > 0 ? origins : [fallback];
+  if (entries.length === 0) {
+    return [parseOrigin(fallback)];
+  }
+  return [...new Set(entries.map((entry) => parseOrigin(entry)))];
+}
+
+function parseOrigin(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`WEB_ORIGINS entry is not a valid URL: ${value}`);
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`WEB_ORIGINS entry must use http(s): ${value}`);
+  }
+  if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+    throw new Error(
+      `WEB_ORIGINS entry must be a bare origin (no path, query, fragment, or credentials): ${value}`,
+    );
+  }
+  return url.origin;
 }
 
 export function loadAppConfig() {
