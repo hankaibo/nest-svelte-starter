@@ -74,6 +74,7 @@ cp .env.example .env
 
 pnpm db:migrate
 pnpm db:seed    # 可选：创建本地开发测试账号/示例笔记（幂等）
+pnpm db:reset   # 可选：清空本地业务/outbox 数据并补齐迁移（保留迁移记录）
 pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 ```
 
@@ -116,7 +117,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 
 **基础设施**
 
-- Drizzle schema + SQL 迁移（`apps/api/drizzle/`），`db:migrate` / `db:generate` / `db:push` / `db:studio`
+- Drizzle schema + SQL 迁移（`apps/api/drizzle/`），`db:migrate` / `db:generate` / `db:push` / `db:studio` / `db:reset`（清空数据，保留 `drizzle.__drizzle_migrations` 与 `nest_outbox.migrations`）
 - Zod 环境变量 fail-fast（生产环境拒绝占位 `AUTH_JWT_SECRET`，OSS 配置缺失时拒绝启动）
 - 存储使用官方 `@nestjs/storage`：`local`（`LocalDisk`）或 `oss`（`S3Disk` + 阿里云 OSS S3 兼容 endpoint，支持 CDN 基址）
 - PM2 单机配置：`ecosystem.config.cjs`
@@ -133,7 +134,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | `pnpm format` | 两端 Prettier 格式化 |
 | `pnpm test` | 单元测试（API + Web） |
 | `pnpm test:e2e` | API e2e（需要 `TEST_DATABASE_URL`） |
-| `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` / `db:seed` | Drizzle Kit / 开发种子数据（读取根目录 `.env`） |
+| `pnpm db:generate` / `db:migrate` / `db:push` / `db:studio` / `db:seed` / `db:reset` | Drizzle Kit / 开发种子数据 / 清空并重建数据（读取根目录 `.env`；`db:reset` 用 `TRUNCATE ... CASCADE` 清空业务表与 outbox 数据表，保留迁移记录并自动应用待执行迁移，生产环境需 `ALLOW_DB_RESET=true`） |
 
 ## 测试
 

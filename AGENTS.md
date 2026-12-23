@@ -23,7 +23,7 @@
 - **DB/ORM（Drizzle）**：
   - Schema：`src/core/database/schema/*.ts`，统一由 `schema/index.ts` 导出。
   - DB client：`src/core/database/database.ts`（`pg.Pool` + `drizzle(pool, { schema, casing: 'snake_case' })`）；Nest 模块 `DatabaseModule` 提供 `PG_POOL`/`DRIZZLE`。
-  - 迁移：`apps/api/drizzle/*.sql`，配置 `apps/api/drizzle.config.ts`。命令：`pnpm db:generate` / `pnpm db:migrate` / `pnpm db:push` / `pnpm db:studio` / `pnpm db:seed`（读取根 `.env`）。
+  - 迁移：`apps/api/drizzle/*.sql`，配置 `apps/api/drizzle.config.ts`。命令：`pnpm db:generate` / `pnpm db:migrate` / `pnpm db:push` / `pnpm db:studio` / `pnpm db:seed` / `pnpm db:reset`（读取根 `.env`；`db:reset` 用 `TRUNCATE ... CASCADE` 清空业务表与 outbox 数据表，保留 `drizzle.__drizzle_migrations` 与 `nest_outbox.migrations`，随后应用待执行迁移；生产环境需 `ALLOW_DB_RESET=true`）。
   - 新表流程：改 schema -> `pnpm db:generate` -> 检查 SQL -> `pnpm db:migrate`。
 - **Outbox（@nestjs/outbox）**：
   - 使用 `PostgresOutboxStore` + `fromDrizzle(db)`，配置 `migrate: false`。
