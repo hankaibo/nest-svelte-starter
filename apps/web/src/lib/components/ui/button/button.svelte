@@ -41,7 +41,6 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import type { VariantProps } from 'tailwind-variants';
-	/* eslint-disable svelte/no-navigation-without-resolve -- generic anchor: `href` may point outside the app, so it cannot be statically resolved */
 	type Props = VariantProps<typeof buttonVariants> & {
 		class?: string;
 		ref?: HTMLElement | null;
