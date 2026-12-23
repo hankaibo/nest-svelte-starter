@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, errorMessage } from './client';
+import { ApiError, api, errorMessage, parseApiResponse } from './client';
 import { safeRedirect } from '../redirect';
 
 describe('api()', () => {
@@ -59,6 +59,53 @@ describe('api()', () => {
 		);
 
 		await expect(api('/health')).rejects.toMatchObject({ status: 0 });
+	});
+});
+
+describe('parseApiResponse()', () => {
+	it('returns parsed JSON on 200', async () => {
+		const response = new Response(JSON.stringify({ ok: true }), { status: 200 });
+		await expect(parseApiResponse<{ ok: boolean }>(response)).resolves.toEqual({ ok: true });
+	});
+
+	it('returns undefined on 204', async () => {
+		const response = new Response(null, { status: 204 });
+		await expect(parseApiResponse<void>(response)).resolves.toBeUndefined();
+	});
+
+	it('throws ApiError with field errors on 422', async () => {
+		const response = new Response(
+			JSON.stringify({
+				statusCode: 422,
+				message: 'Validation failed',
+				errors: { title: '标题不能为空' }
+			}),
+			{ status: 422 }
+		);
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(422);
+		expect((error as ApiError).errors).toEqual({ title: '标题不能为空' });
+		expect(errorMessage(error)).toBe('标题不能为空');
+	});
+
+	it('joins array messages into one ApiError message', async () => {
+		const response = new Response(JSON.stringify({ message: ['第一行', '第二行'] }), { status: 400 });
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(400);
+		expect((error as ApiError).message).toBe('第一行，第二行');
+	});
+
+	it('falls back to a generic message for non-JSON error responses', async () => {
+		const response = new Response('<html>Bad Gateway</html>', {
+			status: 502,
+			headers: { 'content-type': 'text/html' }
+		});
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(502);
+		expect((error as ApiError).message).toBe('请求失败（502）');
 	});
 });
 
