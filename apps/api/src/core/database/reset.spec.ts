@@ -29,7 +29,15 @@ describe('db:reset statements', () => {
     const sql = statements[0];
     expect(sql).toMatch(/^TRUNCATE /);
     expect(sql).toContain('public.reset_probe');
-    for (const name of ['public.users', 'public.notes', 'public.sessions', 'public.email_tokens']) {
+    for (const name of [
+      'public.platform_admins',
+      'public.tenants',
+      'public.memberships',
+      'public.users',
+      'public.user_identities',
+      'public.sample_items',
+      'public.refresh_tokens',
+    ]) {
       expect(sql).toContain(name);
     }
     expect(sql).toContain('nest_outbox.messages');

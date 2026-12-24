@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { displayNameSchema, emailSchema, passwordSchema, tokenSchema, uuidSchema } from './common.js';
+import { refreshTokenSchema } from './tenant-auth.js';
 
 export const signUpSchema = z.object({
   email: emailSchema,
@@ -20,9 +21,7 @@ export const tokenOnlySchema = z.object({
   token: tokenSchema
 });
 
-export const refreshTokenSchema = z.object({
-  refreshToken: tokenSchema
-});
+
 
 export const resetPasswordSchema = z.object({
   token: tokenSchema,
@@ -63,7 +62,7 @@ export type SignUpInput = z.infer<typeof signUpSchema>;
 export type SignInInput = z.infer<typeof signInSchema>;
 export type EmailOnlyInput = z.infer<typeof emailOnlySchema>;
 export type TokenOnlyInput = z.infer<typeof tokenOnlySchema>;
-export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
+export type { RefreshTokenInput } from './tenant-auth.js';
 export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
 export type AuthUser = z.infer<typeof authUserSchema>;
