@@ -18,11 +18,14 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   createFileSchema,
+  createFileUploadIntentSchema,
   fileQuerySchema,
   type CreateFileInput,
+  type CreateFileUploadIntentInput,
   type FileList,
   type FileQuery,
   type FileRecord,
+  type FileUploadIntent,
   type FileUrl,
 } from '@starter/contracts';
 import { zBody } from '@shared/zod-validation.pipe.js';
@@ -54,6 +57,28 @@ export class FilesController {
     @UploadedFile() file: MemoryUpload | undefined,
   ): Promise<FileRecord> {
     return this.filesService.upload(membership, body, file);
+  }
+
+  @Post('upload-intents')
+  @ApiOperation({
+    summary: 'Reserve storage quota and get a time-limited signed PUT URL for direct upload',
+  })
+  createUploadIntent(
+    @CurrentMembership() membership: Membership,
+    @Body(zBody(createFileUploadIntentSchema)) body: CreateFileUploadIntentInput,
+  ): Promise<FileUploadIntent> {
+    return this.filesService.createUploadIntent(membership, body);
+  }
+
+  @Post('upload-intents/:intentId/complete')
+  @ApiOperation({
+    summary: 'Verify the directly uploaded object and book it as a tenant file (idempotent)',
+  })
+  completeUploadIntent(
+    @CurrentMembership() membership: Membership,
+    @Param('intentId', ParseUUIDPipe) intentId: string,
+  ): Promise<FileRecord> {
+    return this.filesService.completeUploadIntent(membership, intentId);
   }
 
   @Get()

@@ -19,6 +19,7 @@ const TABLES = [
   'public.audit_events',
   'public.sample_items',
   'public.files',
+  'public.file_upload_intents',
   'public.memberships',
   'public.user_identities',
   'public.users',
@@ -311,6 +312,307 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
     expect((await http().get(`/api/v1/tenants/${tenantId}/files`).set(bearer(outsider.accessToken))).status).toBe(404);
   });
 
+  it('direct-uploads through signed PUT URLs, validates the landed object and completes idempotently', async () => {
+    const owner = await signIn('apple-sub-files-direct');
+    const member = await signIn('apple-sub-files-direct-member');
+    const tenantId = await createTenant(owner.accessToken, 'Direct Files');
+    await addMember(tenantId, member.userId, 'member');
+
+    const intent = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(member.accessToken))
+      .send({ purpose: 'clothing', visibility: 'private', contentType: 'image/png', sizeBytes: PNG.length });
+    expect(intent.status).toBe(201);
+    expect(intent.body).toMatchObject({
+      id: expect.any(String),
+      upload: {
+        url: expect.any(String),
+        method: 'PUT',
+        headers: { 'content-type': 'image/png' },
+        expiresAt: expect.any(String),
+      },
+    });
+    const intentId = intent.body.id as string;
+    const uploadUrl = new URL(intent.body.upload.url);
+    expect(uploadUrl.pathname).toBe('/api/v1/files/content');
+    expect(uploadUrl.searchParams.get('method')).toBe('PUT');
+    expect(uploadUrl.searchParams.get('type')).toBe('image/png');
+    expect(uploadUrl.searchParams.get('length')).toBe(String(PNG.length));
+    const key = uploadUrl.searchParams.get('key')!;
+    expect(key).toMatch(new RegExp(`^tenants/${tenantId}/private/[0-9a-f-]{36}\\.png$`));
+
+    // Completing before the object lands is a conflict; the intent is still usable.
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${intentId}/complete`)
+          .set(bearer(member.accessToken))
+      ).status,
+    ).toBe(409);
+
+    // The signed URL enforces method, content type and exact length.
+    const put = (body: Buffer, headers: Record<string, string> = {}) => {
+      const parsed = new URL(intent.body.upload.url);
+      const signedHeaders = intent.body.upload.headers as Record<string, string>;
+      let pending = http().put(parsed.pathname + parsed.search);
+      for (const [name, value] of Object.entries({ ...signedHeaders, ...headers })) {
+        pending = pending.set(name, value);
+      }
+      return pending.send(body);
+    };
+    expect((await put(PNG, { 'content-type': 'image/webp' })).status).toBe(403);
+    expect((await put(Buffer.concat([PNG, Buffer.from([0])]))).status).toBe(403);
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${intentId}/complete`)
+          .set(bearer(member.accessToken))
+      ).status,
+    ).toBe(409);
+    expect(await disk().exists(key)).toBe(false);
+
+    const uploaded = await put(PNG);
+    expect(uploaded.status).toBe(200);
+    expect(await disk().exists(key)).toBe(true);
+
+    const completed = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${intentId}/complete`)
+      .set(bearer(member.accessToken));
+    expect(completed.status).toBe(201);
+    expect(completed.body).toMatchObject({
+      tenantId,
+      uploadedBy: member.userId,
+      purpose: 'clothing',
+      visibility: 'private',
+      status: 'active',
+      contentType: 'image/png',
+      sizeBytes: PNG.length,
+      sha256: null,
+    });
+    expect(completed.body).not.toHaveProperty('key');
+
+    // Retrying complete returns the same file without double-counting quota.
+    const retried = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${intentId}/complete`)
+      .set(bearer(member.accessToken));
+    expect(retried.status).toBe(201);
+    expect(retried.body.id).toBe(completed.body.id);
+    expect(await storageUsage(member.accessToken, tenantId)).toEqual({
+      usedBytes: PNG.length,
+      limitBytes: expect.any(Number),
+    });
+
+    const signed = await http()
+      .get(`/api/v1/tenants/${tenantId}/files/${completed.body.id}/url`)
+      .set(bearer(member.accessToken));
+    expect(signed.status).toBe(200);
+    const served = await fetchUrl(signed.body.url);
+    expect(served.status).toBe(200);
+    expect(Buffer.compare(served.body, PNG)).toBe(0);
+
+    // Members cannot request public uploads; owners can, and the completed object is public.
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+          .set(bearer(member.accessToken))
+          .send({ purpose: 'clothing', visibility: 'public', contentType: 'image/png', sizeBytes: PNG.length })
+      ).status,
+    ).toBe(403);
+    const publicIntent = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', visibility: 'public', contentType: 'image/png', sizeBytes: PNG.length });
+    expect(publicIntent.status).toBe(201);
+    const publicUrl = new URL(publicIntent.body.upload.url);
+    await http()
+      .put(publicUrl.pathname + publicUrl.search)
+      .set('content-type', 'image/png')
+      .send(PNG);
+    const publicDone = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${publicIntent.body.id}/complete`)
+      .set(bearer(owner.accessToken));
+    expect(publicDone.status).toBe(201);
+    expect(publicDone.body.visibility).toBe('public');
+    const publicRead = await http()
+      .get(`/api/v1/tenants/${tenantId}/files/${publicDone.body.id}/url`)
+      .set(bearer(owner.accessToken));
+    expect(publicRead.body).toMatchObject({ visibility: 'public', expiresAt: null });
+    expect((await fetchUrl(publicRead.body.url)).status).toBe(200);
+
+    // Bytes that don't match the declared image type are rejected and removed.
+    const spoof = Buffer.from('not a png');
+    const spoofIntent = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: spoof.length });
+    expect(spoofIntent.status).toBe(201);
+    const spoofUrl = new URL(spoofIntent.body.upload.url);
+    expect(
+      (
+        await http()
+          .put(spoofUrl.pathname + spoofUrl.search)
+          .set('content-type', 'image/png')
+          .send(spoof)
+      ).status,
+    ).toBe(200);
+    const spoofComplete = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${spoofIntent.body.id}/complete`)
+      .set(bearer(owner.accessToken));
+    expect(spoofComplete.status).toBe(415);
+    expect(await disk().exists(spoofUrl.searchParams.get('key')!)).toBe(false);
+
+    // The server also re-checks the landed size (a client could bypass the signed URL check).
+    const sizeIntent = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: PNG.length + 1 });
+    expect(sizeIntent.status).toBe(201);
+    const sizeKey = new URL(sizeIntent.body.upload.url).searchParams.get('key')!;
+    await disk().put(sizeKey, PNG, { contentType: 'image/png' });
+    const sizeComplete = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${sizeIntent.body.id}/complete`)
+      .set(bearer(owner.accessToken));
+    expect(sizeComplete.status).toBe(422);
+    expect(await disk().exists(sizeKey)).toBe(false);
+
+    // Validation, cross-tenant access and invalid ids.
+    const outsider = await signIn('apple-sub-files-direct-outsider');
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+          .set(bearer(outsider.accessToken))
+          .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: PNG.length })
+      ).status,
+    ).toBe(404);
+    const badType = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/gif', sizeBytes: PNG.length });
+    expect(badType.status).toBe(422);
+    const badSize = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: 0 });
+    expect(badSize.status).toBe(422);
+    const otherTenant = await createTenant(owner.accessToken, 'Other Direct Files');
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${otherTenant}/files/upload-intents/${intentId}/complete`)
+          .set(bearer(owner.accessToken))
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${tenantId}/files/upload-intents/not-a-uuid/complete`)
+          .set(bearer(owner.accessToken))
+      ).status,
+    ).toBe(400);
+  });
+
+  it('reserves quota for upload intents and releases expired intents and their objects', async () => {
+    const owner = await signIn('apple-sub-files-intent-quota');
+    const tenantId = await createTenant(owner.accessToken, 'Intent Quota Files');
+    const override = await http()
+      .put(`/api/v1/admin/tenants/${tenantId}/quota-overrides`)
+      .set(bearer(adminToken))
+      .send({ overrides: [{ key: 'storageBytes', value: 60 }] });
+    expect(override.status).toBe(200);
+
+    // A 50-byte PNG keeps the signature valid while filling most of the 60-byte quota.
+    const padded = Buffer.concat([PNG, Buffer.alloc(50 - PNG.length)]);
+    expect(padded.length).toBe(50);
+    const intent = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: padded.length });
+    expect(intent.status).toBe(201);
+    const uploadUrl = new URL(intent.body.upload.url);
+    const key = uploadUrl.searchParams.get('key')!;
+
+    // The pending intent reserves its bytes: another intent and a multipart upload are refused.
+    const blockedIntent = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: 20 });
+    expect(blockedIntent.status).toBe(413);
+    expect(blockedIntent.body).toMatchObject({ code: 'QUOTA_EXCEEDED', resource: 'storage' });
+    expect((await uploadFile(owner.accessToken, tenantId, PNG)).status).toBe(413);
+
+    // Uploading to the signed URL doesn't book usage until complete.
+    const putRes = await http()
+      .put(uploadUrl.pathname + uploadUrl.search)
+      .set('content-type', 'image/png')
+      .send(padded);
+    expect(putRes.status).toBe(200);
+    expect(await disk().exists(key)).toBe(true);
+    expect((await storageUsage(owner.accessToken, tenantId)).usedBytes).toBe(0);
+
+    // Expire the intent; maintenance releases the reservation and removes the unused object.
+    await pool.query(
+      "UPDATE file_upload_intents SET expires_at = now() - interval '1 minute' WHERE id = $1",
+      [intent.body.id],
+    );
+    const maintenance = app.get(FilesMaintenanceService);
+    expect(await maintenance.expireUploadIntents()).toBeGreaterThanOrEqual(1);
+    const expiredRow = await pool.query('SELECT status FROM file_upload_intents WHERE id = $1', [intent.body.id]);
+    expect(expiredRow.rows[0].status).toBe('expired');
+    await vi.waitFor(async () => expect(await disk().exists(key)).toBe(false), {
+      timeout: 3000,
+      interval: 100,
+    });
+
+    expect(
+      (
+        await http()
+          .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${intent.body.id}/complete`)
+          .set(bearer(owner.accessToken))
+      ).status,
+    ).toBe(409);
+    // After expiry the 29-byte multipart upload fits again; 29 + 50 would exceed 60.
+    expect((await uploadFile(owner.accessToken, tenantId, PNG)).status).toBe(201);
+    expect((await uploadFile(owner.accessToken, tenantId, PNG)).status).toBe(413);
+
+    // Quota lowered while an intent is pending: complete rejects with 413, cancels it and deletes the object.
+    const raised = await http()
+      .put(`/api/v1/admin/tenants/${tenantId}/quota-overrides`)
+      .set(bearer(adminToken))
+      .send({ overrides: [{ key: 'storageBytes', value: 80 }] });
+    expect(raised.status).toBe(200);
+    const later = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
+      .set(bearer(owner.accessToken))
+      .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: PNG.length });
+    expect(later.status).toBe(201);
+    const laterUrl = new URL(later.body.upload.url);
+    const laterKey = laterUrl.searchParams.get('key')!;
+    expect(
+      (
+        await http()
+          .put(laterUrl.pathname + laterUrl.search)
+          .set('content-type', 'image/png')
+          .send(PNG)
+      ).status,
+    ).toBe(200);
+    const lowered = await http()
+      .put(`/api/v1/admin/tenants/${tenantId}/quota-overrides`)
+      .set(bearer(adminToken))
+      .send({ overrides: [{ key: 'storageBytes', value: 20 }] });
+    expect(lowered.status).toBe(200);
+    const rejected = await http()
+      .post(`/api/v1/tenants/${tenantId}/files/upload-intents/${later.body.id}/complete`)
+      .set(bearer(owner.accessToken));
+    expect(rejected.status).toBe(413);
+    expect(rejected.body).toMatchObject({ code: 'QUOTA_EXCEEDED', resource: 'storage' });
+    const cancelled = await pool.query('SELECT status FROM file_upload_intents WHERE id = $1', [later.body.id]);
+    expect(cancelled.rows[0].status).toBe('cancelled');
+    expect(await disk().exists(laterKey)).toBe(false);
+    expect((await storageUsage(owner.accessToken, tenantId)).usedBytes).toBe(PNG.length);
+  });
+
   it('lists active files with purpose filter and keyset pagination, newest first', async () => {
     const owner = await signIn('apple-sub-files-list');
     const tenantId = await createTenant(owner.accessToken, 'List Files');
@@ -428,8 +730,10 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
       interval: 100,
     });
     // The consumer is registered under a stable name, so redeliveries are deduplicated.
-    const inboxRows = await pool.query("SELECT count(*)::int AS count FROM nest_outbox.inbox");
-    expect(inboxRows.rows[0].count).toBeGreaterThanOrEqual(1);
+    await vi.waitFor(async () => {
+      const inboxRows = await pool.query("SELECT count(*)::int AS count FROM nest_outbox.inbox");
+      expect(inboxRows.rows[0].count).toBeGreaterThanOrEqual(1);
+    });
 
     // Soft-deleted files are gone from reads and deletes.
     expect(

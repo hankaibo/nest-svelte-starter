@@ -30,3 +30,35 @@ export const files = pgTable(
 
 export type FileRow = typeof files.$inferSelect;
 export type NewFileRow = typeof files.$inferInsert;
+/** Reservations for direct-to-storage uploads; `pending` rows hold quota until they expire or complete. */
+export const fileUploadIntents = pgTable(
+  'file_upload_intents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id, { onDelete: 'cascade' }),
+    uploadedBy: uuid('uploaded_by').references(() => users.id, { onDelete: 'set null' }),
+    key: varchar('key', { length: 255 }).notNull(),
+    purpose: varchar('purpose', { length: 40 }).notNull(),
+    visibility: varchar('visibility', { length: 10 }).notNull().default('private'),
+    contentType: varchar('content_type', { length: 80 }).notNull(),
+    sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+    status: varchar('status', { length: 12 }).notNull().default('pending'),
+    fileId: uuid('file_id').references(() => files.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('file_upload_intents_key_idx').on(table.key),
+    index('file_upload_intents_tenant_status_expires_idx').on(
+      table.tenantId,
+      table.status,
+      table.expiresAt,
+    ),
+  ],
+);
+
+export type FileUploadIntentRow = typeof fileUploadIntents.$inferSelect;
+export type NewFileUploadIntentRow = typeof fileUploadIntents.$inferInsert;

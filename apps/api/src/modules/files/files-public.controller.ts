@@ -3,6 +3,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  Put,
   Req,
   Res,
   UseGuards,
@@ -10,7 +11,7 @@ import {
 import { AuthenticationGuard, Public } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { Storage, serveFile, serveSignedUrl } from '@nestjs/storage';
+import { Storage, receiveSignedUpload, serveFile, serveSignedUrl } from '@nestjs/storage';
 import type { Request, Response } from 'express';
 import { PUBLIC_FLAT_KEY_RE, TENANT_FILE_FILENAME_RE, UUID_RE } from './constants.js';
 import { FilesService } from './files.service.js';
@@ -38,6 +39,14 @@ export class FilesPublicController {
   @ApiOperation({ summary: 'Serve a private file through an app-signed URL (LocalDisk)' })
   serveSigned(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return serveSignedUrl(this.storage.disk(), { req, res });
+  }
+
+  @Public()
+  @Can.Anyone()
+  @Put('content')
+  @ApiOperation({ summary: 'Receive a direct upload through an app-signed PUT URL (LocalDisk)' })
+  receiveSigned(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    return receiveSignedUpload(this.storage.disk(), { req, res });
   }
 
   @Public()

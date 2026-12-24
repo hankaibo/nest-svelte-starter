@@ -1,22 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
   PayloadTooLargeException,
+  UnprocessableEntityException,
   UnsupportedMediaTypeException,
 } from '@nestjs/common';
 import { Outbox } from '@nestjs/outbox';
-import { Storage, detectContentType } from '@nestjs/storage';
+import { Storage, detectContentType, type StorageDisk } from '@nestjs/storage';
 import type {
   CreateFileInput,
+  CreateFileUploadIntentInput,
   FileList,
   FileQuery,
   FileRecord,
   FileStatus,
+  FileUploadIntent,
   FileUrl,
   FileVisibility,
 } from '@starter/contracts';
@@ -31,14 +35,22 @@ import {
   FILE_ALLOWED_CONTENT_TYPES,
   FILE_EXTENSION_BY_CONTENT_TYPE,
   FILE_SIGNED_URL_TTL_SECONDS,
+  FILE_UPLOAD_INTENT_TTL_SECONDS,
 } from './constants.js';
 import { decodeFileCursor, encodeFileCursor } from './files.cursor.js';
 import { FilesRepository } from './files.repository.js';
 
 export const FILE_DELETED_TOPIC = 'file.deleted';
+export const FILE_UPLOAD_EXPIRED_TOPIC = 'file.upload_expired';
 
 export interface FileDeletedPayload {
   fileId: string;
+  tenantId: string;
+  key: string;
+}
+
+export interface FileUploadExpiredPayload {
+  intentId: string;
   tenantId: string;
   key: string;
 }
@@ -81,6 +93,26 @@ const storageQuotaExceeded = (): PayloadTooLargeException =>
     resource: 'storage',
   });
 
+type Limits = Awaited<ReturnType<EntitlementService['getLimits']>>;
+
+/** Reads only the first bytes of an object so content detection doesn't buffer whole photos. */
+async function readObjectHead(disk: StorageDisk, key: string, bytes = 64): Promise<Buffer> {
+  const download = await disk.get(key, { range: { start: 0, end: bytes - 1 } });
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for await (const chunk of download.body) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      chunks.push(buffer);
+      total += buffer.length;
+      if (total >= bytes) break;
+    }
+  } finally {
+    download.body.destroy();
+  }
+  return Buffer.concat(chunks).subarray(0, bytes);
+}
+
 @Injectable()
 export class FilesService {
   private readonly logger = new Logger(FilesService.name);
@@ -111,6 +143,24 @@ export class FilesService {
     return this.repository.findActivePublicByKey(key);
   }
 
+  private assertQuota(used: number, reserved: number, addBytes: number, limits: Limits): void {
+    if (used + reserved + addBytes > limits.storageBytes) {
+      throw storageQuotaExceeded();
+    }
+  }
+
+  private async assertStorageAvailable(
+    tenantId: string,
+    addBytes: number,
+    limits: Limits,
+  ): Promise<void> {
+    const [used, reserved] = await Promise.all([
+      this.repository.findStorageBytes(tenantId),
+      this.repository.sumReservedBytes(tenantId),
+    ]);
+    this.assertQuota(used, reserved, addBytes, limits);
+  }
+
   async upload(
     membership: Membership | null | undefined,
     input: CreateFileInput,
@@ -138,18 +188,8 @@ export class FilesService {
     }
 
     // Fast pre-check before writing anything to the disk (403 QUOTA_EXCEEDED → 413 here).
-    try {
-      await this.entitlementService.assertAllowed(tenantId, { kind: 'storage', addBytes: sizeBytes });
-    } catch (error) {
-      if (
-        error instanceof ForbiddenException &&
-        (error.getResponse() as { code?: string } | undefined)?.code === 'QUOTA_EXCEEDED'
-      ) {
-        throw storageQuotaExceeded();
-      }
-      throw error;
-    }
     const limits = await this.entitlementService.getLimits(tenantId);
+    await this.assertStorageAvailable(tenantId, sizeBytes, limits);
 
     const key = `tenants/${tenantId}/${input.visibility}/${randomUUID()}${extension}`;
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
@@ -166,9 +206,8 @@ export class FilesService {
       const row = await this.db.transaction(async (tx) => {
         await this.repository.lockTenant(tx, tenantId);
         const used = await this.repository.findStorageBytes(tenantId, tx);
-        if (used + sizeBytes > limits.storageBytes) {
-          throw storageQuotaExceeded();
-        }
+        const reserved = await this.repository.sumReservedBytes(tenantId, tx);
+        this.assertQuota(used, reserved, sizeBytes, limits);
         const inserted = await this.repository.insertFile(tx, {
           tenantId,
           uploadedBy: operator.userId,
@@ -188,6 +227,172 @@ export class FilesService {
       await this.removeKey(key);
       throw error;
     }
+  }
+
+  /**
+   * Reserves quota and returns a time-limited signed PUT URL. The client uploads straight to
+   * LocalDisk (app-served signed route) or OSS (S3 presign), then calls `completeUploadIntent`.
+   */
+  async createUploadIntent(
+    membership: Membership | null | undefined,
+    input: CreateFileUploadIntentInput,
+  ): Promise<FileUploadIntent> {
+    const tenantId = requireTenantId(membership);
+    const operator = membership!;
+    if (input.visibility === 'public' && operator.role === 'member') {
+      throw new ForbiddenException('Requires the admin role to upload public files');
+    }
+    const extension = FILE_EXTENSION_BY_CONTENT_TYPE[input.contentType];
+    if (!extension) {
+      throw new UnsupportedMediaTypeException(
+        `File type not allowed. Allowed types: ${FILE_ALLOWED_CONTENT_TYPES.join(', ')}`,
+      );
+    }
+
+    const key = `tenants/${tenantId}/${input.visibility}/${randomUUID()}${extension}`;
+    const expiresAt = new Date(Date.now() + FILE_UPLOAD_INTENT_TTL_SECONDS * 1000);
+    const signed = await this.storage.disk().signedUpload(key, {
+      contentType: input.contentType,
+      contentLength: input.sizeBytes,
+      expiresIn: `${FILE_UPLOAD_INTENT_TTL_SECONDS}s`,
+    });
+
+    const limits = await this.entitlementService.getLimits(tenantId);
+    const row = await this.db.transaction(async (tx) => {
+      await this.repository.lockTenant(tx, tenantId);
+      const used = await this.repository.findStorageBytes(tenantId, tx);
+      const reserved = await this.repository.sumReservedBytes(tenantId, tx);
+      this.assertQuota(used, reserved, input.sizeBytes, limits);
+      return this.repository.insertUploadIntent(tx, {
+        tenantId,
+        uploadedBy: operator.userId,
+        key,
+        purpose: input.purpose,
+        visibility: input.visibility,
+        contentType: input.contentType,
+        sizeBytes: input.sizeBytes,
+        expiresAt,
+      });
+    });
+
+    return {
+      id: row.id,
+      upload: {
+        url: signed.url,
+        method: signed.method,
+        headers: signed.headers,
+        expiresAt: signed.expiresAt.toISOString(),
+      },
+    };
+  }
+
+  /**
+   * Verifies the object that landed in storage (existence, exact size, byte signature), then
+   * books it as an active file in the same transaction as quota accounting. Retries are
+   * idempotent: a completed intent returns its file again.
+   */
+  async completeUploadIntent(
+    membership: Membership | null | undefined,
+    intentId: string,
+  ): Promise<FileRecord> {
+    const tenantId = requireTenantId(membership);
+    const intent = await this.repository.findUploadIntentById(tenantId, intentId);
+    if (!intent) throw new NotFoundException('Upload intent not found');
+    if (intent.status === 'completed' && intent.fileId) {
+      const existing = await this.repository.findActiveById(tenantId, intent.fileId);
+      if (existing) return toFileRecord(existing);
+      throw new NotFoundException('File not found');
+    }
+    if (intent.status !== 'pending') {
+      throw new ConflictException('Upload intent is no longer pending');
+    }
+    if (intent.expiresAt.getTime() <= Date.now()) {
+      throw new ConflictException('Upload intent expired');
+    }
+
+    const disk = this.storage.disk();
+    if (!(await disk.exists(intent.key))) {
+      throw new ConflictException('Upload has not been received');
+    }
+    const stat = await disk.stat(intent.key);
+    if (stat.size !== intent.sizeBytes) {
+      await this.removeKey(intent.key);
+      throw new UnprocessableEntityException('Uploaded file size does not match the intent');
+    }
+    const head = await readObjectHead(disk, intent.key);
+    const detected = detectContentType(head);
+    if (!detected || detected !== intent.contentType) {
+      await this.removeKey(intent.key);
+      throw new UnsupportedMediaTypeException(
+        `Uploaded bytes do not match declared type ${intent.contentType}. Allowed types: ${FILE_ALLOWED_CONTENT_TYPES.join(', ')}`,
+      );
+    }
+
+    const limits = await this.entitlementService.getLimits(tenantId);
+    const outcome = await this.db.transaction(async (tx) => {
+      await this.repository.lockTenant(tx, tenantId);
+      const locked = await this.repository.findUploadIntentById(tenantId, intentId, tx, true);
+      if (!locked) throw new NotFoundException('Upload intent not found');
+      if (locked.status === 'completed' && locked.fileId) {
+        const existing = await this.repository.findActiveById(tenantId, locked.fileId, tx);
+        if (!existing) throw new NotFoundException('File not found');
+        return { kind: 'file' as const, row: existing };
+      }
+      if (locked.status !== 'pending') {
+        throw new ConflictException('Upload intent is no longer pending');
+      }
+      if (locked.expiresAt.getTime() <= Date.now()) {
+        throw new ConflictException('Upload intent expired');
+      }
+
+      const used = await this.repository.findStorageBytes(tenantId, tx);
+      const reserved = await this.repository.sumReservedBytes(tenantId, tx, locked.id);
+      if (used + reserved + locked.sizeBytes > limits.storageBytes) {
+        await this.repository.markUploadIntentCancelled(tx, tenantId, locked.id);
+        return { kind: 'quota' as const };
+      }
+
+      const inserted = await this.repository.insertFile(tx, {
+        tenantId,
+        uploadedBy: locked.uploadedBy,
+        key: locked.key,
+        sizeBytes: locked.sizeBytes,
+        contentType: locked.contentType,
+        sha256: null,
+        purpose: locked.purpose,
+        visibility: locked.visibility,
+      });
+      await this.repository.setStorageBytes(tx, tenantId, used + locked.sizeBytes);
+      await this.repository.markUploadIntentCompleted(tx, tenantId, locked.id, inserted.id);
+      return { kind: 'file' as const, row: inserted };
+    });
+
+    if (outcome.kind === 'quota') {
+      await this.removeKey(intent.key);
+      throw storageQuotaExceeded();
+    }
+    return toFileRecord(outcome.row);
+  }
+
+  /** Marks expired pending intents and queues object cleanup; safe to run on a schedule. */
+  async expireUploadIntents(limit = 100): Promise<number> {
+    const expired = await this.db.transaction(async (tx) => {
+      const rows = await this.repository.claimExpiredUploadIntents(tx, limit);
+      for (const row of rows) {
+        await this.outbox.add(tx, {
+          topic: FILE_UPLOAD_EXPIRED_TOPIC,
+          key: `intent:${row.id}`,
+          payload: {
+            intentId: row.id,
+            tenantId: row.tenantId,
+            key: row.key,
+          } satisfies FileUploadExpiredPayload,
+        });
+      }
+      return rows;
+    });
+    if (expired.length > 0) this.outbox.notify();
+    return expired.length;
   }
 
   async list(membership: Membership | null | undefined, query: FileQuery): Promise<FileList> {

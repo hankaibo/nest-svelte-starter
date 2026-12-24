@@ -17,6 +17,9 @@ export const FILE_ALLOWED_CONTENT_TYPES = Object.keys(FILE_EXTENSION_BY_CONTENT_
 
 export const FILE_SIGNED_URL_TTL_SECONDS = 10 * 60;
 
+/** Direct upload intentions hold quota and their signed PUT URL for this long. */
+export const FILE_UPLOAD_INTENT_TTL_SECONDS = 10 * 60;
+
 /** Flat avatar keys kept publicly readable by the legacy `GET /files/:key` route. */
 export const PUBLIC_FLAT_KEY_RE = /^[0-9a-f-]{36}\.(png|jpg|jpeg|webp)$/;
 

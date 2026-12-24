@@ -4,7 +4,13 @@ import {
   USER_OBJECTS_DELETED_TOPIC,
   type UserObjectsDeletedPayload,
 } from '@modules/account/account.service.js';
-import { FILE_DELETED_TOPIC, FilesService, type FileDeletedPayload } from './files.service.js';
+import {
+  FILE_DELETED_TOPIC,
+  FILE_UPLOAD_EXPIRED_TOPIC,
+  FilesService,
+  type FileDeletedPayload,
+  type FileUploadExpiredPayload,
+} from './files.service.js';
 
 /**
  * Removes the stored object after a file is soft-deleted. Runs via the outbox so a storage
@@ -21,6 +27,14 @@ export class FileDeletedHandler {
     await this.filesService.removeKey(payload.key);
     this.logger.log(
       `file.deleted handled (message=${context.message.id}, attempt=${context.attempt}): file=${payload.fileId} key=${payload.key}`,
+    );
+  }
+
+  @OnOutboxMessage(FILE_UPLOAD_EXPIRED_TOPIC, { consumer: 'files-upload-cleanup' })
+  async onUploadExpired(payload: FileUploadExpiredPayload, context: OutboxHandlerContext): Promise<void> {
+    await this.filesService.removeKey(payload.key);
+    this.logger.log(
+      `file.upload_expired handled (message=${context.message.id}, attempt=${context.attempt}): intent=${payload.intentId} key=${payload.key}`,
     );
   }
 

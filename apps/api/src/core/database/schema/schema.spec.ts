@@ -17,6 +17,7 @@ describe('iOS SaaS scaffold schema', () => {
       'apple_subscription_notifications',
       'apple_subscriptions',
       'audit_events',
+      'file_upload_intents',
       'files',
       'memberships',
       'plans',
@@ -157,6 +158,21 @@ describe('iOS SaaS scaffold schema', () => {
       'status',
       'createdAt',
       'deletedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.fileUploadIntents))).toEqual([
+      'id',
+      'tenantId',
+      'uploadedBy',
+      'key',
+      'purpose',
+      'visibility',
+      'contentType',
+      'sizeBytes',
+      'status',
+      'fileId',
+      'expiresAt',
+      'createdAt',
+      'completedAt',
     ]);
     const tenantPlan = getTableConfig(schema.tenants).foreignKeys.find(
       (fk) => fk.getName() === 'tenants_plan_plans_code_fk',

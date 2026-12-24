@@ -58,3 +58,31 @@ export type FileQuery = z.infer<typeof fileQuerySchema>;
 export type FileRecord = z.infer<typeof fileSchema>;
 export type FileList = z.infer<typeof fileListSchema>;
 export type FileUrl = z.infer<typeof fileUrlSchema>;
+
+/** Image types accepted for direct uploads (the same byte-signature whitelist as multipart uploads). */
+export const FILE_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'] as const;
+export type FileContentType = (typeof FILE_CONTENT_TYPES)[number];
+
+/** Maximum size of a direct upload declared up front; the signed URL enforces the exact length. */
+export const FILE_DIRECT_UPLOAD_MAX_BYTES = 50 * 1024 * 1024;
+
+export const createFileUploadIntentSchema = z.object({
+  purpose: filePurposeSchema,
+  visibility: z.enum(FILE_VISIBILITIES).default('private'),
+  contentType: z.enum(FILE_CONTENT_TYPES),
+  sizeBytes: z.number().int().positive().max(FILE_DIRECT_UPLOAD_MAX_BYTES)
+});
+
+/** A time-limited signed PUT target; send `headers` exactly as returned. */
+export const fileUploadIntentSchema = z.object({
+  id: uuidSchema,
+  upload: z.object({
+    url: z.string().min(1),
+    method: z.literal('PUT'),
+    headers: z.record(z.string(), z.string()),
+    expiresAt: z.string().datetime()
+  })
+});
+
+export type CreateFileUploadIntentInput = z.infer<typeof createFileUploadIntentSchema>;
+export type FileUploadIntent = z.infer<typeof fileUploadIntentSchema>;

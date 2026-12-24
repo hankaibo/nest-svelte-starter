@@ -14,7 +14,12 @@ import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
 import type { FileRow, SampleItemRow } from '@core/database/schema/index.js';
 import { audit } from '@modules/audit/audit.js';
 import { EntitlementService } from '@modules/entitlements/entitlement.service.js';
-import { FILE_DELETED_TOPIC, type FileDeletedPayload } from '@modules/files/files.service.js';
+import {
+  FILE_DELETED_TOPIC,
+  FILE_UPLOAD_EXPIRED_TOPIC,
+  type FileDeletedPayload,
+  type FileUploadExpiredPayload,
+} from '@modules/files/files.service.js';
 import { AccountRepository } from './account.repository.js';
 import { AppleTokenRevoker } from './apple-token.revoker.js';
 
@@ -226,6 +231,15 @@ export class AccountService {
             topic: FILE_DELETED_TOPIC,
             key: file.id,
             payload: { fileId: file.id, tenantId, key: file.key } satisfies FileDeletedPayload,
+          });
+          queuedDeletion = true;
+        }
+        const pendingIntents = await this.repository.listPendingUploadIntentKeys(tx, tenantId);
+        for (const intent of pendingIntents) {
+          await this.outbox.add(tx, {
+            topic: FILE_UPLOAD_EXPIRED_TOPIC,
+            key: `intent:${intent.id}`,
+            payload: { intentId: intent.id, tenantId, key: intent.key } satisfies FileUploadExpiredPayload,
           });
           queuedDeletion = true;
         }

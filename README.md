@@ -212,7 +212,9 @@ iOS 端接入步骤（StoreKit 2）：
 **文件与头像（P2 空间服务）**
 
 - `files` 表存元数据（`purpose`、`visibility = private|public`、`status = active|deleted`、`sizeBytes`、`contentType`、`sha256`、`uploadedBy`），对象 key 为 `tenants/<tenantId>/<visibility>/<uuid>.<ext>`；私有对象不放公开地址。
-- 上传流程：配额预检（超限 → **413** `{ statusCode: 413, code: 'QUOTA_EXCEEDED', resource: 'storage' }`）→ 写对象 → 事务内 `SELECT ... FOR UPDATE` 锁租户行复查 `tenant_usage`、插 `files`、累加用量；复查失败或事务失败会删除刚写入的对象。单文件上限 10 MiB（内存缓冲），按字节签名识别 JPEG/PNG/WebP/HEIC，拒绝 SVG/GIF/PDF/AVIF 与伪造 `Content-Type`。
+- 两种上传方式（都按字节签名识别 JPEG/PNG/WebP/HEIC，拒绝 SVG/GIF/PDF/AVIF 与伪造 `Content-Type`）：
+  - **API 中转（multipart）**：`POST /tenants/:tenantId/files`，单文件上限 10 MiB（内存缓冲）；配额预检（超限 → **413** `{ statusCode: 413, code: 'QUOTA_EXCEEDED', resource: 'storage' }`）→ 写对象 → 事务内 `SELECT ... FOR UPDATE` 锁租户行复查 `tenant_usage + pending 上传预留`、插 `files`、累加用量；复查失败或事务失败会删除刚写入的对象。
+  - **URL 预上传（直传，推荐 iOS 使用）**：先 `POST /tenants/:tenantId/files/upload-intents` 预留配额并拿到带签名的 `PUT` 地址（LocalDisk 指向 `PUT /api/v1/files/content?...`，OSS 走 S3 原生 presign；TLS 直连，不经过 API 中转）；客户端按返回的 `headers` 原样携带 `Content-Type` 与精确 `Content-Length` 上传对象；再 `POST /tenants/:tenantId/files/upload-intents/:intentId/complete`。确认时校验对象存在、大小精确等于声明值、首字节签名与声明类型一致，再在事务内锁租户复查配额、插 `files`、累加用量并标记 intent `completed`。直传文件 `sha256` 为 `null`；单个 intent 有效期 10 分钟、最大 50 MiB；确认接口幂等（重复调用返回同一文件）。过期未完成的 intent 由 `FilesMaintenanceService` 每 10 分钟标记 `expired` 并经 outbox `file.upload_expired`（consumer `files-upload-cleanup`）删除已落地对象，同时释放配额预留。
 - 角色：member 只能上传/读取私有文件，且只能删除自己上传的文件；上传 `public` 文件与删除他人文件需 admin+。删除是软删 + 同事务扣减用量 + outbox `file.deleted`（consumer `files-object-cleanup` 异步删除存储对象）。
 - 读取：私有文件由 `GET /tenants/:tenantId/files/:id/url` 返回 10 分钟有效的签名 URL（LocalDisk 指向匿名路由 `GET /api/v1/files/content?key=…&expires=…&signature=…`；OSS 走原生 presign）；公开文件返回永久 URL `/api/v1/files/tenants/:tenantId/public/<file>`，该路由回查 DB 只放行 active + public，软删后立即 404。
 - LocalDisk 签名配置：`FILE_SIGNING_SECRET`（≥32 字节，local 生产必填；`FILE_SIGNING_SECRET_PREVIOUS` 轮换期间只验不签），`STORAGE_SIGNED_URL_BASE_URL` 默认 `${STORAGE_PUBLIC_BASE_URL}/content`；开发/测试未配密钥时由 `AUTH_JWT_SECRET` 派生。
@@ -221,10 +223,12 @@ iOS 端接入步骤（StoreKit 2）：
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/api/v1/tenants/:tenantId/files` | multipart 上传（`file`、`purpose`、`visibility` 默认 `private`）；返回元数据，不含存储 key / URL |
+| POST | `/api/v1/tenants/:tenantId/files/upload-intents` | 预上传：`{ purpose, visibility?, contentType, sizeBytes }`；返回 `{ id, upload: { url, method: 'PUT', headers, expiresAt } }`，预留配额 10 分钟 |
+| POST | `/api/v1/tenants/:tenantId/files/upload-intents/:intentId/complete` | 校验已直传对象并入账，返回文件元数据；幂等；未收到 409、大小不符 422、字节不符 415、配额不足 413 |
 | GET | `/api/v1/tenants/:tenantId/files?purpose=&cursor=&limit=` | 仅 active；按 `(createdAt desc, id desc)` 游标分页，默认 50、上限 100 |
 | GET | `/api/v1/tenants/:tenantId/files/:id/url` | `{ url, visibility, expiresAt }`（public 的 `expiresAt` 为 `null`） |
 | DELETE | `/api/v1/tenants/:tenantId/files/:id` | 软删（上传者或 admin+），204 并释放配额 |
-| GET | `/api/v1/files/content` | 匿名校验本地签名 URL（无效/过期/方法不符 → 403） |
+| GET / PUT | `/api/v1/files/content` | 匿名校验本地签名 URL（GET 下载 / PUT 直传；无效/过期/方法或头不符 → 403；仅 LocalDisk） |
 | GET | `/api/v1/files/tenants/:tenantId/public/:filename` | 匿名读取 active 公开文件（`Cross-Origin-Resource-Policy: cross-origin`） |
 | GET | `/api/v1/files/:key` | 兼容旧头像的平铺 key（UUID.ext）公开读取 |
 | POST/DELETE | `/api/v1/users/me/avatar` | 头像上传（2 MiB）/ 移除（独立端点，继续使用旧平铺 key；`users.avatar_key` 仅存 key） |

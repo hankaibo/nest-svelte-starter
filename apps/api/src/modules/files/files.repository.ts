@@ -2,8 +2,26 @@ import { Inject, Injectable } from '@nestjs/common';
 import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
-import { files, tenants, tenantUsage, type FileRow } from '@core/database/schema/index.js';
+import {
+  fileUploadIntents,
+  files,
+  tenants,
+  tenantUsage,
+  type FileRow,
+  type FileUploadIntentRow,
+} from '@core/database/schema/index.js';
 import type { FileCursor } from './files.cursor.js';
+
+export interface InsertFileUploadIntentValues {
+  tenantId: string;
+  uploadedBy: string;
+  key: string;
+  purpose: string;
+  visibility: string;
+  contentType: string;
+  sizeBytes: number;
+  expiresAt: Date;
+}
 
 export interface InsertFileValues {
   tenantId: string;
@@ -23,6 +41,121 @@ export class FilesRepository {
   /** Serializes quota accounting (uploads/deletes) for one tenant. */
   async lockTenant(conn: DbExecutor, tenantId: string): Promise<void> {
     await conn.select({ id: tenants.id }).from(tenants).where(eq(tenants.id, tenantId)).for('update');
+  }
+
+  async insertUploadIntent(
+    conn: DbExecutor,
+    values: InsertFileUploadIntentValues,
+  ): Promise<FileUploadIntentRow> {
+    const [row] = await conn.insert(fileUploadIntents).values(values).returning();
+    return row!;
+  }
+
+  async findUploadIntentById(
+    tenantId: string,
+    id: string,
+    conn: DbExecutor = this.db,
+    forUpdate = false,
+  ): Promise<FileUploadIntentRow | null> {
+    const query = conn
+      .select()
+      .from(fileUploadIntents)
+      .where(and(eq(fileUploadIntents.tenantId, tenantId), eq(fileUploadIntents.id, id)))
+      .limit(1);
+    const [row] = forUpdate ? await query.for('update') : await query;
+    return row ?? null;
+  }
+
+  /** Pending, unexpired upload reservations for quota checks; optionally exclude one intent. */
+  async sumReservedBytes(
+    tenantId: string,
+    conn: DbExecutor = this.db,
+    excludeIntentId?: string,
+  ): Promise<number> {
+    const conditions: SQL[] = [
+      eq(fileUploadIntents.tenantId, tenantId),
+      eq(fileUploadIntents.status, 'pending'),
+      sql`${fileUploadIntents.expiresAt} > now()`,
+    ];
+    if (excludeIntentId) {
+      conditions.push(sql`${fileUploadIntents.id} <> ${excludeIntentId}::uuid`);
+    }
+    const [row] = await conn
+      .select({ reserved: sql<number>`coalesce(sum(${fileUploadIntents.sizeBytes}), 0)::bigint` })
+      .from(fileUploadIntents)
+      .where(and(...conditions));
+    return Number(row?.reserved ?? 0);
+  }
+
+  async markUploadIntentCompleted(
+    conn: DbExecutor,
+    tenantId: string,
+    id: string,
+    fileId: string,
+  ): Promise<void> {
+    await conn
+      .update(fileUploadIntents)
+      .set({ status: 'completed', fileId, completedAt: new Date() })
+      .where(
+        and(
+          eq(fileUploadIntents.tenantId, tenantId),
+          eq(fileUploadIntents.id, id),
+          eq(fileUploadIntents.status, 'pending'),
+        ),
+      );
+  }
+
+  async markUploadIntentCancelled(conn: DbExecutor, tenantId: string, id: string): Promise<void> {
+    await conn
+      .update(fileUploadIntents)
+      .set({ status: 'cancelled' })
+      .where(
+        and(
+          eq(fileUploadIntents.tenantId, tenantId),
+          eq(fileUploadIntents.id, id),
+          eq(fileUploadIntents.status, 'pending'),
+        ),
+      );
+  }
+
+  /** Locks and marks expired pending intents so maintenance can enqueue object cleanup. */
+  async claimExpiredUploadIntents(
+    conn: DbExecutor,
+    limit: number,
+  ): Promise<FileUploadIntentRow[]> {
+    const rows = await conn
+      .select()
+      .from(fileUploadIntents)
+      .where(
+        and(
+          eq(fileUploadIntents.status, 'pending'),
+          sql`${fileUploadIntents.expiresAt} <= now()`,
+        ),
+      )
+      .orderBy(fileUploadIntents.expiresAt, fileUploadIntents.id)
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    if (rows.length === 0) return rows;
+    for (const row of rows) {
+      await conn
+        .update(fileUploadIntents)
+        .set({ status: 'expired' })
+        .where(and(eq(fileUploadIntents.id, row.id), eq(fileUploadIntents.status, 'pending')));
+    }
+    return rows;
+  }
+
+  /** Pending keys for a tenant being deleted, so their objects are cleaned up with the tenant. */
+  async listPendingUploadIntentKeys(
+    conn: DbExecutor,
+    tenantId: string,
+  ): Promise<Array<{ id: string; key: string }>> {
+    return conn
+      .select({ id: fileUploadIntents.id, key: fileUploadIntents.key })
+      .from(fileUploadIntents)
+      .where(
+        and(eq(fileUploadIntents.tenantId, tenantId), eq(fileUploadIntents.status, 'pending')),
+      );
   }
 
   async findStorageBytes(tenantId: string, conn: DbExecutor = this.db): Promise<number> {

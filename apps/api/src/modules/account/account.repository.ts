@@ -3,6 +3,7 @@ import { and, asc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
 import {
+  fileUploadIntents,
   files,
   memberships,
   sampleItems,
@@ -89,6 +90,18 @@ export class AccountRepository {
       .from(files)
       .where(and(eq(files.tenantId, tenantId), eq(files.status, 'active')))
       .orderBy(asc(files.createdAt), asc(files.id));
+  }
+
+  async listPendingUploadIntentKeys(
+    conn: DbExecutor,
+    tenantId: string,
+  ): Promise<Array<{ id: string; key: string }>> {
+    return conn
+      .select({ id: fileUploadIntents.id, key: fileUploadIntents.key })
+      .from(fileUploadIntents)
+      .where(
+        and(eq(fileUploadIntents.tenantId, tenantId), eq(fileUploadIntents.status, 'pending')),
+      );
   }
 
   async deleteMembership(conn: DbExecutor, membershipId: string): Promise<void> {
