@@ -37,11 +37,13 @@ nest-svelte-starter/
 │   │   │   ├── modules/
 │   │   │   │   ├── platform-admin/ # 平台管理员：JWT 签发/验证 + 管理员鉴权守卫
 │   │   │   │   ├── admin-management/ # 管理员：租户/用户列表、详情、启停
-│   │   │   │   ├── tenant-auth/ # Apple identityToken 校验 + 租户 JWT + 刷新令牌
-│   │   │   │   ├── sample/     # 示例资源：CRUD + outbox 事件 + 消费者
+│   │   │   │   ├── tenant-auth/ # Apple identityToken 校验 + 身份 JWT + 刷新令牌
+│   │   │   │   ├── tenants/    # 租户 CRUD、成员与角色、TenantGuard / MinRole / CurrentMembership
+│   │   │   │   ├── audit/      # 审计写入 helper（同事务）+ 审计读取接口
+│   │   │   │   ├── sample/     # 示例资源：/tenants/:tenantId/sample-items + outbox
 │   │   │   │   ├── files/      # 通用文件上传/公开读取
-│   │   │   │   └── users/      # 用户仓储与 AuthUser 映射
-│   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample）
+│   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
+│   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members）
 │   └── web/                      # SvelteKit 前端（默认 5180）
 │       └── src/
 │           ├── routes/
@@ -75,7 +77,7 @@ pnpm db:reset   # 可选：清空本地业务/outbox 数据并补齐迁移（保
 pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 ```
 
-打开 <http://localhost:5180> → 管理台。开发环境默认创建平台管理员账号（`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`，默认 `admin@example.com` / `password123`）；租户数据通过 iOS 端的 Sign in with Apple 创建（seed 会预置一个 demo 租户与 demo Apple subject，仅用于本地测试）。
+打开 <http://localhost:5180> → 管理台。开发环境默认创建平台管理员账号（`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`，默认 `admin@example.com` / `password123`）；首次 Sign in with Apple 只创建用户身份，租户由 `POST /tenants` 显式创建（seed 会预置一个 demo 租户、demo Apple subject 及 owner membership，仅用于本地测试）。
 
 ### 端口与入口
 
@@ -104,22 +106,42 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | GET | `/api/v1/admin/users/:id` | 用户详情（含 Apple identities 与所属租户） |
 | PATCH | `/api/v1/admin/users/:id/status` | 启用/禁用用户（禁用会撤销 refresh token 家族） |
 
-**租户（Sign in with Apple，Bearer 租户 JWT，`POST /tenant/auth/apple` 以 `{ identityToken }` 换取 token）**
+**身份（Sign in with Apple，Bearer 租户 JWT，`POST /tenant/auth/apple` 以 `{ identityToken }` 换取 token）**
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/v1/tenant/auth/apple` | Apple identityToken 换取 accessToken / refreshToken / user |
+| POST | `/api/v1/tenant/auth/apple` | Apple identityToken 换取 accessToken / refreshToken / user（只建 users + user_identities，不建租户；`user` 不含 `tenantId`/`role`） |
 | POST | `/api/v1/tenant/auth/token/refresh` | 刷新令牌轮换（旧 token 作废，重放旧 token 返回 401 并撤销家族） |
 | POST | `/api/v1/tenant/auth/token/revoke` | 撤销 refresh token |
-| GET | `/api/v1/tenant/auth/me` | 当前租户用户 |
+| GET | `/api/v1/tenant/auth/me` | 当前登录用户（仅身份字段） |
 | PATCH | `/api/v1/tenant/auth/me` | 更新 displayName |
 
-**示例资源（租户域，需租户登录）**
+租户 JWT 只携带身份 `sub`，**不写租户/角色 claim**：访问 `/tenants/:tenantId/...` 时 `TenantGuard` 每请求查 `memberships` + `tenants`（两者均 `status = 'active'`），因此角色变更/移除/禁用下一次请求即生效，无需重新登录。
+
+**租户与成员（Bearer 租户 JWT；除 `POST /tenants` 外均为 `/tenants/:tenantId/...` 路径）**
+
+| 方法 | 路径 | 角色要求 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/tenants` | 登录 | 我加入的 active 租户 `{ id, name, slug, role, joinedAt }[]` |
+| POST | `/api/v1/tenants` | 登录 | `{ name }` → 201；同一事务建 tenant + owner membership + 审计 `tenant.created` |
+| PATCH | `/api/v1/tenants/:tenantId` | owner | 改名；审计 `tenant.renamed` |
+| GET | `/api/v1/tenants/:tenantId/members` | member | active 成员列表 |
+| PATCH | `/api/v1/tenants/:tenantId/members/:userId` | admin | `{ role }`；admin 只能管理 admin/member，owner 才能授予/管理 owner；审计 `member.role_changed` |
+| DELETE | `/api/v1/tenants/:tenantId/members/:userId` | admin | 204；审计 `member.removed` |
+| GET | `/api/v1/tenants/:tenantId/audit-events` | admin | `?limit=1..100`（默认 50），倒序，仅 SELECT |
+
+- 非成员 / membership 或 tenant 非 active / 非法 uuid 的 `tenantId` → 404 `Tenant not found`；角色不足 → 403 `Requires the <role> role`。
+- 至少保留 1 个 active owner：last-owner 降级/移除返回 409 `Tenant must keep at least one owner`；并发操作通过 `SELECT ... FOR UPDATE` 锁租户行 + 条件 UPDATE/DELETE 串行化。
+- `audit_events` append-only：只在业务写入成功的同一事务内追加，被拒请求（404/403/409）不写。
+- 成员移除**不**撤销其 refresh token（身份仍有效，只是失去该租户访问）；平台管理员禁用用户时才 `revokeAll`。
+- 成员“加入”入口（邀请码 / 后台加成员）尚未在本阶段实现，为 danna 扩展包预留 `POST /tenants/:tenantId/members`。
+
+**示例资源（租户域，路径带租户）**
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST/GET | `/api/v1/sample-items` | 创建 / 列表（分页 `page/limit/search`） |
-| GET/PATCH/DELETE | `/api/v1/sample-items/:id` | 详情 / 更新 / 删除（只访问自己的，越权 404）；更新/删除时样本写入与 outbox 消息（topic `sample.created`）在同一事务提交，consumer `sample-audit-log` 消费 |
+| POST/GET | `/api/v1/tenants/:tenantId/sample-items` | 创建 / 列表（分页 `page/limit/search`） |
+| GET/PATCH/DELETE | `/api/v1/tenants/:tenantId/sample-items/:id` | 详情 / 更新 / 删除；写入与 outbox 消息（topic `sample.created`）同事务提交，consumer `sample-audit-log` 消费 |
 
 **文件与头像（租户域，Bearer 租户 JWT）**
 
@@ -134,10 +156,12 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 ## 已实现的功能要点
 
 - 双认证域隔离：tenant token 在 `/admin/*` 返回 401；admin token（不同密钥/iss/aud）访问 tenant 接口同样返回 401（无跨域）。
-- 租户数据隔离：repository 层按 `tenant_id` 过滤；越权 404；禁用 tenant/user 时刷新令牌家族立即失效。
+- 多租户多成员：一个用户可加入多个租户，每个租户内角色为 `owner > admin > member`；token 仅身份、无租户 claim；`TenantGuard` 每请求校验成员关系。
+- 租户数据隔离：路径必须带 `/tenants/:tenantId`，`TenantGuard` 校验 active membership + active tenant；repository 层再按 `tenant_id` 过滤；跨租户 404。
+- 审计与最后 owner 保护：`audit_events` 与业务变更同事务；并发降级/移除 owner 不会出现 0 个 owner。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情 → 启停（tenant/user status patch）→ 平台健康卡片；管理能力通过 Bearer token 传递，不依赖 cookie。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample）。
+- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members，含 10 租户并发 owner 降级/对抗用例）。
 
 ## 常用脚本（根目录）
 
@@ -169,7 +193,7 @@ createdb nest_svelte_starter_test
 TEST_DATABASE_URL=postgres://<user>@localhost:5432/nest_svelte_starter_test pnpm --filter api test:e2e
 ```
 
-- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖）。
+- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖；`members` 直接签发 token 以绕过 SIWA 的 10 次/分钟限流）。
 - Web 单元测试位于 `apps/web/src/**/*.spec.ts`。
 
 ## 生产部署（推荐：Cloudflare + 单台 ECS）
