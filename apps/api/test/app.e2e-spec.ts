@@ -7,6 +7,7 @@ import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { resolve } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
@@ -124,6 +125,9 @@ describe('API (e2e)', () => {
   afterAll(async () => {
     await app?.close();
     await pool?.end();
+    if (process.env.STORAGE_LOCAL_DIR) {
+      rmSync(process.env.STORAGE_LOCAL_DIR, { recursive: true, force: true });
+    }
   });
 
   beforeEach(async () => {
@@ -641,6 +645,148 @@ describe('API (e2e)', () => {
         roles: ['user'],
       });
       expect(res.status).toBe(404);
+    });
+  });
+
+  describe('files', () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const FILES_MAX_SIZE = 5 * 1024 * 1024;
+
+    const uploadFile = (body: Buffer, filename = 'avatar.png', contentType = 'image/png') => {
+      let pending = request(app.getHttpServer())
+        .post('/api/v1/files')
+        .set('Origin', WEB_ORIGIN);
+      if (cookieJar) pending = pending.set('Cookie', cookieJar);
+      return pending.attach('file', body, { filename, contentType });
+    };
+
+    it('requires sign-in to upload', async () => {
+      const res = await uploadFile(PNG);
+      expect(res.status).toBe(401);
+    });
+
+    it('uploads a real PNG with a UUID key and serves it inline across origins', async () => {
+      await signUp();
+      const uploaded = await uploadFile(PNG);
+      expect(uploaded.status).toBe(201);
+      expect(uploaded.body.key).toMatch(/^[0-9a-f-]+\.png$/);
+      expect(uploaded.body.contentType).toBe('image/png');
+      expect(uploaded.body.size).toBe(PNG.length);
+      expect(uploaded.body.url).toBe(`http://localhost:4100/api/v1/files/${uploaded.body.key}`);
+
+      const served = await request(app.getHttpServer()).get(new URL(uploaded.body.url).pathname);
+      expect(served.status).toBe(200);
+      expect(served.headers['content-type']).toBe('image/png');
+      expect(served.headers['x-content-type-options']).toBe('nosniff');
+      expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');
+      expect(served.headers['cache-control']).toContain('immutable');
+      expect(served.body).toEqual(PNG);
+    });
+
+    it('rejects a file whose bytes do not match its declared image type', async () => {
+      await signUp();
+      const res = await uploadFile(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'fake.png');
+      expect(res.status).toBe(415);
+    });
+
+    it('rejects files over the size limit before writing them', async () => {
+      await signUp();
+      const res = await uploadFile(Buffer.concat([PNG, Buffer.alloc(FILES_MAX_SIZE + 1)]));
+      expect(res.status).toBe(413);
+    });
+
+    it('answers 404 for an unknown key', async () => {
+      const res = await request(app.getHttpServer()).get('/api/v1/files/does-not-exist.png');
+      expect(res.status).toBe(404);
+    });
+  });
+
+  describe('avatar', () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
+
+    const uploadAvatar = (body: Buffer = PNG, filename = 'avatar.png', contentType = 'image/png') => {
+      let pending = request(app.getHttpServer())
+        .post('/api/v1/users/me/avatar')
+        .set('Origin', WEB_ORIGIN);
+      if (cookieJar) pending = pending.set('Cookie', cookieJar);
+      return pending.attach('file', body, { filename, contentType });
+    };
+
+    it('sets avatarKey/avatarUrl across /auth/me and the admin user list', async () => {
+      await signUp();
+      const uploaded = await uploadAvatar();
+      expect(uploaded.status).toBe(200);
+      expect(uploaded.body.avatarKey).toMatch(/^[0-9a-f-]+\.png$/);
+      expect(uploaded.body.avatarUrl).toBe(
+        `http://localhost:4100/api/v1/files/${uploaded.body.avatarKey}`,
+      );
+
+      const me = await asUser('get', '/api/v1/auth/me');
+      expect(me.body.avatarKey).toBe(uploaded.body.avatarKey);
+      expect(me.body.avatarUrl).toBe(uploaded.body.avatarUrl);
+
+      await pool.query("UPDATE users SET roles = '{user,admin}' WHERE id = $1", [me.body.id]);
+      const list = await asUser('get', '/api/v1/admin/users');
+      expect(list.body.data[0].avatarKey).toBe(uploaded.body.avatarKey);
+      expect(list.body.data[0].avatarUrl).toBe(uploaded.body.avatarUrl);
+    });
+
+    it('deletes the previous avatar file when replacing it', async () => {
+      await signUp();
+      const first = await uploadAvatar();
+      expect(first.status).toBe(200);
+      const second = await uploadAvatar();
+      expect(second.status).toBe(200);
+      expect(second.body.avatarKey).not.toBe(first.body.avatarKey);
+
+      const oldFile = await request(app.getHttpServer()).get(`/api/v1/files/${first.body.avatarKey}`);
+      expect(oldFile.status).toBe(404);
+      const newFile = await request(app.getHttpServer()).get(`/api/v1/files/${second.body.avatarKey}`);
+      expect(newFile.status).toBe(200);
+    });
+
+    it('clears the avatar and deletes the file on removal', async () => {
+      await signUp();
+      const uploaded = await uploadAvatar();
+      expect(uploaded.status).toBe(200);
+
+      const removed = await asUser('delete', '/api/v1/users/me/avatar');
+      expect(removed.status).toBe(200);
+      expect(removed.body.avatarKey).toBeNull();
+      expect(removed.body.avatarUrl).toBeNull();
+      expect((await asUser('get', '/api/v1/auth/me')).body.avatarKey).toBeNull();
+      expect(
+        (await request(app.getHttpServer()).get(`/api/v1/files/${uploaded.body.avatarKey}`)).status,
+      ).toBe(404);
+    });
+
+    it('rejects a non-image file without changing the avatar', async () => {
+      await signUp();
+      const current = await uploadAvatar();
+      const currentKey = current.body.avatarKey;
+
+      const bad = await uploadAvatar(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'bad.png');
+      expect(bad.status).toBe(415);
+      const me = await asUser('get', '/api/v1/auth/me');
+      expect(me.body.avatarKey).toBe(currentKey);
+    });
+
+    it('rejects avatars over the size limit', async () => {
+      await signUp();
+      const res = await uploadAvatar(Buffer.concat([PNG, Buffer.alloc(AVATAR_MAX_SIZE + 1)]));
+      expect(res.status).toBe(413);
+    });
+
+    it('requires sign-in to change the avatar', async () => {
+      const res = await uploadAvatar();
+      expect(res.status).toBe(401);
     });
   });
 });

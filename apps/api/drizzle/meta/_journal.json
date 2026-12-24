@@ -15,6 +15,13 @@
       "when": 1798012841870,
       "tag": "0001_organic_the_fury",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798077475363,
+      "tag": "0002_overconfident_drax",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,4 @@
-import { api } from './client.js';
+import { api, apiUpload } from './client.js';
 import type {
 	AuthUser,
 	SessionInfo,
@@ -22,6 +22,14 @@ export const authApi = {
 	},
 	updateProfile(input: UpdateProfileInput) {
 		return api<AuthUser>('/auth/me', { method: 'PATCH', body: input });
+	},
+	uploadAvatar(file: File) {
+		const form = new FormData();
+		form.append('file', file);
+		return apiUpload<AuthUser>('/users/me/avatar', form);
+	},
+	removeAvatar() {
+		return api<AuthUser>('/users/me/avatar', { method: 'DELETE' });
 	},
 	sendVerification() {
 		return api<{ expiresAt: string }>('/auth/email/verification', { method: 'POST', body: {} });

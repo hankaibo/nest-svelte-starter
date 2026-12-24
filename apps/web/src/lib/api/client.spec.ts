@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, errorMessage } from './client';
+import { ApiError, api, apiUpload, errorMessage, parseApiResponse } from './client';
 import { safeRedirect } from '../redirect';
 
 describe('api()', () => {
@@ -59,6 +59,96 @@ describe('api()', () => {
 		);
 
 		await expect(api('/health')).rejects.toMatchObject({ status: 0 });
+	});
+});
+
+describe('apiUpload()', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('posts FormData without setting Content-Type and includes credentials', async () => {
+		const form = new FormData();
+		form.append('file', new File(['png'], 'avatar.png', { type: 'image/png' }));
+		const body = JSON.stringify({ key: 'abc.png', url: '/api/v1/files/abc.png' });
+		const fetchMock = vi.fn(() => Promise.resolve(new Response(body, { status: 201 })));
+		vi.stubGlobal('fetch', fetchMock);
+
+		const result = await apiUpload<{ key: string }>('/files', form);
+
+		expect(result.key).toBe('abc.png');
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/v1/files');
+		expect(init.method).toBe('POST');
+		expect(init.credentials).toBe('include');
+		expect(init.body).toBe(form);
+		expect(init.headers).toBeUndefined();
+	});
+
+	it('turns a 415 error envelope into an ApiError', async () => {
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(
+				new Response(JSON.stringify({ statusCode: 415, message: 'Unsupported file type' }), {
+					status: 415
+				})
+			)
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		const error = await apiUpload('/files', new FormData()).catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(415);
+		expect(errorMessage(error)).toBe('Unsupported file type');
+	});
+});
+
+describe('parseApiResponse()', () => {
+	it('returns parsed JSON on 200', async () => {
+		const response = new Response(JSON.stringify({ ok: true }), { status: 200 });
+		await expect(parseApiResponse<{ ok: boolean }>(response)).resolves.toEqual({ ok: true });
+	});
+
+	it('returns undefined on 204', async () => {
+		const response = new Response(null, { status: 204 });
+		await expect(parseApiResponse<void>(response)).resolves.toBeUndefined();
+	});
+
+	it('throws ApiError with field errors on 422', async () => {
+		const response = new Response(
+			JSON.stringify({
+				statusCode: 422,
+				message: 'Validation failed',
+				errors: { title: '标题不能为空' }
+			}),
+			{ status: 422 }
+		);
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(422);
+		expect((error as ApiError).errors).toEqual({ title: '标题不能为空' });
+		expect(errorMessage(error)).toBe('标题不能为空');
+	});
+
+	it('joins array messages into one ApiError message', async () => {
+		const response = new Response(JSON.stringify({ message: ['第一行', '第二行'] }), {
+			status: 400
+		});
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(400);
+		expect((error as ApiError).message).toBe('第一行，第二行');
+	});
+
+	it('falls back to a generic message for non-JSON error responses', async () => {
+		const response = new Response('<html>Bad Gateway</html>', {
+			status: 502,
+			headers: { 'content-type': 'text/html' }
+		});
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(502);
+		expect((error as ApiError).message).toBe('请求失败（502）');
 	});
 });
 

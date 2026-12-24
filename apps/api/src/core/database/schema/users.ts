@@ -7,6 +7,7 @@ export const users = pgTable('users', {
   displayName: varchar('display_name', { length: 80 }),
   emailVerified: boolean('email_verified').notNull().default(false),
   roles: varchar('roles', { length: 20 }).array().notNull().default(['user']),
+  avatarKey: varchar('avatar_key', { length: 255 }),
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

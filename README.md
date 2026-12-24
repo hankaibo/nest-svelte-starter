@@ -119,7 +119,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 
 - Drizzle schema + SQL 迁移（`apps/api/drizzle/`），`db:migrate` / `db:generate` / `db:push` / `db:studio` / `db:reset`（清空数据，保留 `drizzle.__drizzle_migrations` 与 `nest_outbox.migrations`）
 - Zod 环境变量 fail-fast（生产环境拒绝占位 `AUTH_JWT_SECRET`，OSS 配置缺失时拒绝启动）
-- 存储使用官方 `@nestjs/storage`：`local`（`LocalDisk`）或 `oss`（`S3Disk` + 阿里云 OSS S3 兼容 endpoint，支持 CDN 基址）
+- 存储使用官方 `@nestjs/storage`：`local`（`LocalDisk`，生产需配 `STORAGE_PUBLIC_BASE_URL`，开发默认 `/api/v1/files`）或 `oss`（`S3Disk` + 阿里云 OSS S3 兼容 endpoint，需配 `OSS_CDN_BASE_URL`）；通用上传 `POST /api/v1/files` 与公开读取 `GET /api/v1/files/:key`，头像存储在 `users.avatar_key`
 - PM2 单机配置：`ecosystem.config.cjs`
 
 ## 常用脚本（根目录）

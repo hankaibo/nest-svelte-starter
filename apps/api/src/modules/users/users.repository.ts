@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { Storage } from '@nestjs/storage';
 import { and, desc, eq, ilike, isNull, or, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
@@ -11,7 +12,7 @@ export const normalizeEmail = (email: string): string => email.trim().normalize(
 
 const escapeLike = (value: string): string => value.replace(/[\\%_]/g, '\\$&');
 
-function toAuthUser(row: UserRow): AuthUser {
+function toAuthUser(row: UserRow, storage: Storage): AuthUser {
   return {
     id: row.id,
     email: row.email,
@@ -19,16 +20,21 @@ function toAuthUser(row: UserRow): AuthUser {
     emailVerified: row.emailVerified,
     roles: (row.roles ?? ['user']) as UserRole[],
     createdAt: row.createdAt,
+    avatarKey: row.avatarKey ?? null,
+    avatarUrl: row.avatarKey ? storage.disk().url(row.avatarKey) : null,
   };
 }
 
-function toAdminUserRecord(row: UserRow): AdminUserRecord {
-  return { ...toAuthUser(row), disabledAt: row.disabledAt ?? null };
+function toAdminUserRecord(row: UserRow, storage: Storage): AdminUserRecord {
+  return { ...toAuthUser(row, storage), disabledAt: row.disabledAt ?? null };
 }
 
 @Injectable()
 export class UsersRepository {
-  constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+  constructor(
+    @Inject(DRIZZLE) private readonly db: DrizzleDb,
+    private readonly storage: Storage,
+  ) {}
 
   async create(
     email: string,
@@ -44,12 +50,12 @@ export class UsersRepository {
         roles: ['user'],
       })
       .returning();
-    return toAuthUser(row);
+    return toAuthUser(row, this.storage);
   }
 
   async findById(id: string): Promise<AuthUser | null> {
     const [row] = await this.db.select().from(users).where(eq(users.id, id)).limit(1);
-    return row ? toAuthUser(row) : null;
+    return row ? toAuthUser(row, this.storage) : null;
   }
 
   async findActiveById(id: string): Promise<AuthUser | null> {
@@ -58,12 +64,12 @@ export class UsersRepository {
       .from(users)
       .where(and(eq(users.id, id), isNull(users.disabledAt)))
       .limit(1);
-    return row ? toAuthUser(row) : null;
+    return row ? toAuthUser(row, this.storage) : null;
   }
 
   async findAdminById(id: string): Promise<AdminUserRecord | null> {
     const [row] = await this.db.select().from(users).where(eq(users.id, id)).limit(1);
-    return row ? toAdminUserRecord(row) : null;
+    return row ? toAdminUserRecord(row, this.storage) : null;
   }
 
   async listPaginated(query: {
@@ -87,7 +93,7 @@ export class UsersRepository {
         .from(users)
         .where(where),
     ]);
-    return [rows.map(toAdminUserRecord), count];
+    return [rows.map((row) => toAdminUserRecord(row, this.storage)), count];
   }
 
   /** Locks the active admins (ordered, so concurrent callers queue) and returns their ids. */
@@ -111,7 +117,7 @@ export class UsersRepository {
       .set({ roles, updatedAt: new Date() })
       .where(eq(users.id, userId))
       .returning();
-    return row ? toAdminUserRecord(row) : null;
+    return row ? toAdminUserRecord(row, this.storage) : null;
   }
 
   async setDisabled(
@@ -125,7 +131,7 @@ export class UsersRepository {
       .set({ disabledAt: disabled ? now : null, updatedAt: now })
       .where(eq(users.id, userId))
       .returning();
-    return row ? toAdminUserRecord(row) : null;
+    return row ? toAdminUserRecord(row, this.storage) : null;
   }
 
   async findByEmail(email: string): Promise<AuthUser | null> {
@@ -134,7 +140,7 @@ export class UsersRepository {
       .from(users)
       .where(eq(users.email, normalizeEmail(email)))
       .limit(1);
-    return row ? toAuthUser(row) : null;
+    return row ? toAuthUser(row, this.storage) : null;
   }
 
   async findCredentials(
@@ -146,7 +152,7 @@ export class UsersRepository {
       .where(eq(users.email, normalizeEmail(email)))
       .limit(1);
     return row
-      ? { user: toAuthUser(row), passwordHash: row.passwordHash ?? null, disabledAt: row.disabledAt ?? null }
+      ? { user: toAuthUser(row, this.storage), passwordHash: row.passwordHash ?? null, disabledAt: row.disabledAt ?? null }
       : null;
   }
 
@@ -171,7 +177,16 @@ export class UsersRepository {
       .set({ displayName, updatedAt: new Date() })
       .where(eq(users.id, userId))
       .returning();
-    return row ? toAuthUser(row) : null;
+    return row ? toAuthUser(row, this.storage) : null;
+  }
+
+  async updateAvatarKey(userId: string, key: string | null): Promise<AuthUser | null> {
+    const [row] = await this.db
+      .update(users)
+      .set({ avatarKey: key, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    return row ? toAuthUser(row, this.storage) : null;
   }
 
   async markVerified(userId: string, email: string): Promise<boolean> {

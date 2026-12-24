@@ -37,6 +37,28 @@ interface RequestOptions {
 	signal?: AbortSignal;
 }
 
+/** Shared parsing of the backend's HTTP status + error envelope for browser and server API calls. */
+export async function parseApiResponse<T>(response: Response): Promise<T> {
+	if (response.status === 204) {
+		return undefined as T;
+	}
+
+	const payload: unknown = await response.json().catch(() => null);
+
+	if (!response.ok) {
+		const record = (payload ?? {}) as {
+			message?: string | string[];
+			errors?: Record<string, string>;
+		};
+		const message = Array.isArray(record.message)
+			? record.message.join('，')
+			: (record.message ?? `请求失败（${response.status}）`);
+		throw new ApiError(message, response.status, record.errors);
+	}
+
+	return payload as T;
+}
+
 /**
  * Thin fetch wrapper for the NestJS API.
  * Cookies travel with `credentials: 'include'`: same-origin `/api/v1` in dev, `PUBLIC_API_BASE` in production.
@@ -60,22 +82,31 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 		throw new ApiError('无法连接到 API 服务，请确认后端已启动', 0);
 	}
 
-	if (response.status === 204) {
-		return undefined as T;
+	return parseApiResponse<T>(response);
+}
+
+/**
+ * Uploads multipart FormData; the browser must set the Content-Type boundary itself.
+ */
+export async function apiUpload<T>(
+	path: string,
+	body: FormData,
+	options: { signal?: AbortSignal } = {}
+): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetch(`${API_BASE}${path}`, {
+			method: 'POST',
+			credentials: 'include',
+			body,
+			signal: options.signal
+		});
+	} catch (error) {
+		if (error instanceof DOMException && error.name === 'AbortError') {
+			throw error;
+		}
+		throw new ApiError('无法连接到 API 服务，请确认后端已启动', 0);
 	}
 
-	const payload: unknown = await response.json().catch(() => null);
-
-	if (!response.ok) {
-		const record = (payload ?? {}) as {
-			message?: string | string[];
-			errors?: Record<string, string>;
-		};
-		const message = Array.isArray(record.message)
-			? record.message.join('，')
-			: (record.message ?? `请求失败（${response.status}）`);
-		throw new ApiError(message, response.status, record.errors);
-	}
-
-	return payload as T;
+	return parseApiResponse<T>(response);
 }

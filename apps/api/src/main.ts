@@ -9,7 +9,11 @@ import { configureApp } from './bootstrap.js';
 import type { AppConfig } from '@core/config/app-config.type.js';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, {
+    bufferLogs: true,
+    routeResolutionStrategy: 'specificity',
+    routeConflictPolicy: { duplicate: 'error' },
+  });
   configureApp(app);
 
   const config = app.get(ConfigService<{ app: AppConfig }, true>);

@@ -6,6 +6,7 @@
 	import type { AdminUserRecord } from '#lib/api/types.js';
 	import { auth } from '#lib/auth.svelte.js';
 	import { formatDate } from '#lib/redirect.js';
+	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -37,6 +38,10 @@
 
 	function isDisabled(user: AdminUserRecord): boolean {
 		return user.disabledAt !== null;
+	}
+
+	function userInitials(user: AdminUserRecord): string {
+		return (user.displayName || user.email || '?').trim().slice(0, 2).toUpperCase();
 	}
 
 	function roleLabel(roles: readonly string[]): string {
@@ -197,8 +202,18 @@
 						{#each users as user (user.id)}
 							<tr class="border-b last:border-0">
 								<td class="px-2 py-3">
-									<div class="font-medium">{user.displayName || '未设置昵称'}</div>
-									<div class="text-xs text-muted-foreground">{user.email}</div>
+									<div class="flex items-center gap-2.5">
+										<Avatar.Root class="size-8">
+											{#if user.avatarUrl}
+												<Avatar.Image src={user.avatarUrl} alt="头像" />
+											{/if}
+											<Avatar.Fallback class="text-xs">{userInitials(user)}</Avatar.Fallback>
+										</Avatar.Root>
+										<div class="min-w-0">
+											<div class="font-medium">{user.displayName || '未设置昵称'}</div>
+											<div class="truncate text-xs text-muted-foreground">{user.email}</div>
+										</div>
+									</div>
 								</td>
 								<td class="px-2 py-3">
 									<Badge variant={user.roles.includes('admin') ? 'default' : 'secondary'}>

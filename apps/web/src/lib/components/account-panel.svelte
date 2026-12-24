@@ -9,6 +9,7 @@
 	import { auth } from '#lib/auth.svelte.js';
 	import { formatDate } from '#lib/redirect.js';
 	import { Alert, AlertDescription, AlertTitle } from '#lib/components/ui/alert/index.js';
+	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
@@ -17,9 +18,18 @@
 	import MailWarningIcon from '@lucide/svelte/icons/mail-warning';
 	import MonitorSmartphoneIcon from '@lucide/svelte/icons/monitor-smartphone';
 
+	const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
+
 	let displayName = $state(auth.user?.displayName ?? '');
 	let savingProfile = $state(false);
 	let sendingVerification = $state(false);
+	let fileInput = $state<HTMLInputElement | null>(null);
+	let uploadingAvatar = $state(false);
+	let removingAvatar = $state(false);
+
+	const avatarInitials = $derived(
+		(auth.user?.displayName || auth.user?.email || '?').trim().slice(0, 2).toUpperCase()
+	);
 
 	let sessions = $state<SessionInfo[]>([]);
 	let loadingSessions = $state(true);
@@ -52,6 +62,40 @@
 			toast.error(errorMessage(error));
 		} finally {
 			savingProfile = false;
+		}
+	}
+
+	async function handleAvatarChange(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		if (file.size > AVATAR_MAX_SIZE) {
+			toast.error('图片不能超过 2 MB');
+			return;
+		}
+		uploadingAvatar = true;
+		try {
+			const user = await authApi.uploadAvatar(file);
+			auth.setUser(user);
+			toast.success('头像已更新');
+		} catch (error) {
+			toast.error(errorMessage(error));
+		} finally {
+			uploadingAvatar = false;
+		}
+	}
+
+	async function removeAvatar() {
+		removingAvatar = true;
+		try {
+			const user = await authApi.removeAvatar();
+			auth.setUser(user);
+			toast.success('头像已移除');
+		} catch (error) {
+			toast.error(errorMessage(error));
+		} finally {
+			removingAvatar = false;
 		}
 	}
 
@@ -128,6 +172,44 @@
 			<Card.Description>{auth.user?.email}</Card.Description>
 		</Card.Header>
 		<Card.Content>
+			<div class="flex flex-wrap items-center gap-3 pb-1">
+				<Avatar.Root class="size-14">
+					{#if auth.user?.avatarUrl}
+						<Avatar.Image src={auth.user.avatarUrl} alt="头像" />
+					{/if}
+					<Avatar.Fallback>{avatarInitials}</Avatar.Fallback>
+				</Avatar.Root>
+				<div class="flex flex-wrap items-center gap-2">
+					<Input
+						bind:ref={fileInput}
+						type="file"
+						accept="image/jpeg,image/png,image/webp,image/gif,image/avif"
+						class="hidden"
+						aria-label="选择头像图片"
+						onchange={handleAvatarChange}
+					/>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={uploadingAvatar || removingAvatar}
+						onclick={() => fileInput?.click()}
+					>
+						{uploadingAvatar ? '上传中…' : '上传头像'}
+					</Button>
+					{#if auth.user?.avatarKey}
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							disabled={uploadingAvatar || removingAvatar}
+							onclick={removeAvatar}
+						>
+							{removingAvatar ? '移除中…' : '移除头像'}
+						</Button>
+					{/if}
+				</div>
+			</div>
 			<form class="flex flex-col gap-3" onsubmit={saveProfile}>
 				<Field.Field>
 					<Field.Label for="display-name">昵称</Field.Label>

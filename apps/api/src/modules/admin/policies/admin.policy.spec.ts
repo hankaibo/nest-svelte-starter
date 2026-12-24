@@ -9,6 +9,8 @@ const user = (roles: AuthUser['roles']): AuthUser => ({
   emailVerified: true,
   roles,
   createdAt: new Date(0),
+  avatarKey: null,
+  avatarUrl: null,
 });
 
 describe('AdminPolicy', () => {
