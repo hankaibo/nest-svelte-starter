@@ -301,8 +301,8 @@ async run({ tenantId, userId, feature, label, schema, prompt, instructions, maxO
 - 验收：danna / myhospital 各自业务端点调用 `AiGatewayService.run` 即可；改 key 重启后生效。
 
 ### P4 账号注销与导出（合规，可与 P2/P3 并行）
-- [ ] 删除用户：撤销 Apple token（若有）、`revokeAll`、删文件对象（outbox）、删个人租户数据或转交。
-- [ ] 数据导出（我的文件列表 + 业务数据 JSON）。
+- [x] 删除用户：撤销 Apple token（若有）、`revokeAll`、删文件对象（outbox）、删个人租户数据或转交。
+- [x] 数据导出（我的文件列表 + 业务数据 JSON）。
 
 ---
 

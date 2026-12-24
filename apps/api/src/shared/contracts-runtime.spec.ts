@@ -40,7 +40,9 @@ describe('@starter/contracts runtime export', () => {
             updatedAt: new Date().toISOString(),
           });
           const paged = m.paginatedSchema(m.sampleItemSchema).parse({ data: [item], total: 1, page: 1, limit: 20, hasNextPage: false });
-          console.log(JSON.stringify({ file: file.success && file.data.visibility === 'private', missing, badVisibility, provider: provider.success && provider.data.kind === 'openai-compatible', badProviderUrl, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length }));
+          const emptyDelete = m.deleteAccountSchema.safeParse(undefined);
+          const badDelete = m.deleteAccountSchema.safeParse({ authorizationCode: '' }).success;
+          console.log(JSON.stringify({ file: file.success && file.data.visibility === 'private', missing, badVisibility, provider: provider.success && provider.data.kind === 'openai-compatible', badProviderUrl, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length, emptyDelete: emptyDelete.success && emptyDelete.data.authorizationCode === undefined, badDelete }));
         })`,
       ],
       { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
@@ -55,6 +57,8 @@ describe('@starter/contracts runtime export', () => {
       badApple: false,
       tenantId: '22222222-2222-4222-8222-222222222222',
       paged: 1,
+      emptyDelete: true,
+      badDelete: false,
     });
   });
 });

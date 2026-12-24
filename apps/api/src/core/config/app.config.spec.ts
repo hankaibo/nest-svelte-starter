@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { loadAppConfig, validateEnv } from './app.config.js';
 
@@ -32,9 +33,7 @@ describe('validateEnv', () => {
 
   it('requires a 32+ byte ADMIN_JWT_SECRET distinct from AUTH_JWT_SECRET', () => {
     expect(() => validateEnv({ ...baseEnv(), ADMIN_JWT_SECRET: 'short' })).toThrow(/32 bytes/);
-    expect(() => validateEnv({ ...baseEnv(), ADMIN_JWT_SECRET: 'x'.repeat(48) })).toThrow(
-      /ADMIN_JWT_SECRET/,
-    );
+    expect(() => validateEnv({ ...baseEnv(), ADMIN_JWT_SECRET: 'x'.repeat(48) })).toThrow(/ADMIN_JWT_SECRET/);
   });
 
   it('refuses placeholder secrets in production', () => {
@@ -53,9 +52,7 @@ describe('validateEnv', () => {
   });
 
   it('requires APPLE_CLIENT_IDS in production', () => {
-    expect(() => validateEnv({ ...productionEnv(), APPLE_CLIENT_IDS: ' , ' })).toThrow(
-      /APPLE_CLIENT_IDS/,
-    );
+    expect(() => validateEnv({ ...productionEnv(), APPLE_CLIENT_IDS: ' , ' })).toThrow(/APPLE_CLIENT_IDS/);
     expect(() => validateEnv(productionEnv())).not.toThrow();
   });
 
@@ -88,20 +85,83 @@ describe('validateEnv', () => {
       validateEnv({ ...productionEnv(), AI_KEY_ENCRYPTION_SECRET: Buffer.alloc(16).toString('base64') }),
     ).toThrow(/32 bytes/);
     expect(() =>
-      validateEnv({ ...productionEnv(), AI_KEY_ENCRYPTION_SECRET: 'change-me-to-a-long-random-string-at-least-32-bytes' }),
+      validateEnv({
+        ...productionEnv(),
+        AI_KEY_ENCRYPTION_SECRET: 'change-me-to-a-long-random-string-at-least-32-bytes',
+      }),
     ).toThrow(/placeholder/);
   });
 
   it('validates optional signed URL base URLs and previous signing keys', () => {
     expect(() =>
-      validateEnv({ ...productionEnv(), STORAGE_SIGNED_URL_BASE_URL: 'https://api.example.com/files/content' }),
+      validateEnv({
+        ...productionEnv(),
+        STORAGE_SIGNED_URL_BASE_URL: 'https://api.example.com/files/content',
+      }),
     ).not.toThrow();
     expect(() =>
       validateEnv({ ...productionEnv(), STORAGE_SIGNED_URL_BASE_URL: 'https://api.example.com/files?x=1' }),
     ).toThrow(/STORAGE_SIGNED_URL_BASE_URL/);
+    expect(() => validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET_PREVIOUS: 'short' })).toThrow(
+      /FILE_SIGNING_SECRET_PREVIOUS/,
+    );
+  });
+
+  it('validates optional Sign in with Apple revocation credentials as an all-or-nothing group', () => {
+    const pem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
     expect(() =>
-      validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET_PREVIOUS: 'short' }),
-    ).toThrow(/FILE_SIGNING_SECRET_PREVIOUS/);
+      validateEnv({ ...baseEnv(), APPLE_TEAM_ID: 'TEAM123456', APPLE_KEY_ID: 'KEY1234567' }),
+    ).toThrow(/must all be set together/);
+    expect(() =>
+      validateEnv({
+        ...baseEnv(),
+        APPLE_TEAM_ID: 'TEAM123456',
+        APPLE_KEY_ID: 'KEY1234567',
+        APPLE_PRIVATE_KEY: 'not-a-key',
+        APPLE_CLIENT_IDS: 'cn.example.app',
+      }),
+    ).toThrow(/APPLE_PRIVATE_KEY/);
+    expect(() =>
+      validateEnv({
+        ...baseEnv(),
+        APPLE_TEAM_ID: 'TEAM123456',
+        APPLE_KEY_ID: 'KEY1234567',
+        APPLE_PRIVATE_KEY: pem,
+      }),
+    ).toThrow(/APPLE_CLIENT_IDS/);
+    const escaped = pem.replace(/\n/g, '\\n');
+    expect(() =>
+      validateEnv({
+        ...baseEnv(),
+        APPLE_CLIENT_IDS: 'cn.example.app',
+        APPLE_TEAM_ID: 'TEAM123456',
+        APPLE_KEY_ID: 'KEY1234567',
+        APPLE_PRIVATE_KEY: escaped,
+      }),
+    ).not.toThrow();
+    const previousEnv = { ...process.env };
+    try {
+      Object.assign(process.env, {
+        ...baseEnv(),
+        APPLE_CLIENT_IDS: 'cn.example.app',
+        APPLE_TEAM_ID: 'TEAM123456',
+        APPLE_KEY_ID: 'KEY1234567',
+        APPLE_PRIVATE_KEY: escaped,
+      });
+      expect(loadAppConfig().apple.revocation).toEqual({
+        teamId: 'TEAM123456',
+        keyId: 'KEY1234567',
+        privateKeyPem: pem,
+      });
+      delete process.env.APPLE_TEAM_ID;
+      delete process.env.APPLE_KEY_ID;
+      delete process.env.APPLE_PRIVATE_KEY;
+      expect(loadAppConfig().apple.revocation).toBeNull();
+    } finally {
+      process.env = previousEnv;
+    }
   });
 
   it('rejects unknown NODE_ENV values', () => {
@@ -243,9 +303,7 @@ describe('storage public URL', () => {
       STORAGE_PUBLIC_BASE_URL: 'https://api-xxx.mypandora.cn/api/v1/files/',
     });
     try {
-      expect(loadAppConfig().storage.publicBaseUrl).toBe(
-        'https://api-xxx.mypandora.cn/api/v1/files',
-      );
+      expect(loadAppConfig().storage.publicBaseUrl).toBe('https://api-xxx.mypandora.cn/api/v1/files');
     } finally {
       process.env = previous;
     }

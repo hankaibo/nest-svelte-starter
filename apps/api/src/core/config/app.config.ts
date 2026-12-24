@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, createPrivateKey } from 'node:crypto';
 import { z } from 'zod';
 
 const PLACEHOLDER_SECRET_PATTERN = /change-me|replace|example|secret/i;
@@ -65,6 +65,10 @@ const envSchema = z.object({
   ADMIN_JWT_SECRET: secretSchema('ADMIN_JWT_SECRET'),
   ADMIN_JWT_TTL: z.string().trim().min(1).default('2h'),
   APPLE_CLIENT_IDS: z.string().trim().optional(),
+  APPLE_TEAM_ID: z.string().trim().optional(),
+  APPLE_KEY_ID: z.string().trim().optional(),
+  /** PKCS#8 PEM private key (Sign in with Apple key); literal `\n` escapes are accepted. */
+  APPLE_PRIVATE_KEY: z.string().optional(),
   STORAGE_DRIVER: z.enum(['local', 'oss']).default('local'),
   STORAGE_LOCAL_DIR: z.string().trim().min(1).default('uploads'),
   STORAGE_PUBLIC_BASE_URL: z.string().trim().optional(),
@@ -113,10 +117,30 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
   if (value.NODE_ENV === 'production' && stringList(value.APPLE_CLIENT_IDS).length === 0) {
     throw new Error('APPLE_CLIENT_IDS is required in production');
   }
+  const appleRevocationFields = [value.APPLE_TEAM_ID, value.APPLE_KEY_ID, value.APPLE_PRIVATE_KEY].map(
+    (entry) => entry?.trim() ?? '',
+  );
+  if (appleRevocationFields.some(Boolean) && !appleRevocationFields.every(Boolean)) {
+    throw new Error('APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY must all be set together');
+  }
+  if (appleRevocationFields.every(Boolean)) {
+    if (stringList(value.APPLE_CLIENT_IDS).length === 0) {
+      throw new Error('APPLE_CLIENT_IDS is required when Apple token revocation is configured');
+    }
+    try {
+      createPrivateKey(appleRevocationFields[2]!.replace(/\\n/g, '\n'));
+    } catch {
+      throw new Error('APPLE_PRIVATE_KEY must be a valid PKCS#8 PEM private key');
+    }
+  }
   if (value.NODE_ENV === 'production' && !value.WEB_ORIGINS?.trim()) {
     throw new Error('WEB_ORIGINS is required in production');
   }
-  if (value.NODE_ENV === 'production' && value.STORAGE_DRIVER === 'local' && !value.STORAGE_PUBLIC_BASE_URL?.trim()) {
+  if (
+    value.NODE_ENV === 'production' &&
+    value.STORAGE_DRIVER === 'local' &&
+    !value.STORAGE_PUBLIC_BASE_URL?.trim()
+  ) {
     throw new Error('STORAGE_PUBLIC_BASE_URL is required in production when STORAGE_DRIVER=local');
   }
   for (const name of ['FILE_SIGNING_SECRET', 'FILE_SIGNING_SECRET_PREVIOUS'] as const) {
@@ -127,7 +151,9 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
   }
   if (value.AI_KEY_ENCRYPTION_SECRET?.trim()) {
     if (value.NODE_ENV === 'production' && PLACEHOLDER_SECRET_PATTERN.test(value.AI_KEY_ENCRYPTION_SECRET)) {
-      throw new Error('AI_KEY_ENCRYPTION_SECRET still looks like a placeholder; set a real random secret in production');
+      throw new Error(
+        'AI_KEY_ENCRYPTION_SECRET still looks like a placeholder; set a real random secret in production',
+      );
     }
     try {
       parseAiKeyEncryptionSecret(value.AI_KEY_ENCRYPTION_SECRET);
@@ -142,7 +168,9 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
       throw new Error('FILE_SIGNING_SECRET is required in production when STORAGE_DRIVER=local');
     }
     if (PLACEHOLDER_SECRET_PATTERN.test(value.FILE_SIGNING_SECRET)) {
-      throw new Error('FILE_SIGNING_SECRET still looks like a placeholder; set a real random secret in production');
+      throw new Error(
+        'FILE_SIGNING_SECRET still looks like a placeholder; set a real random secret in production',
+      );
     }
   }
   if (value.STORAGE_SIGNED_URL_BASE_URL) {
@@ -152,7 +180,11 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
     } catch {
       throw new Error(`STORAGE_SIGNED_URL_BASE_URL is not a valid URL: ${value.STORAGE_SIGNED_URL_BASE_URL}`);
     }
-    if ((signedBase.protocol !== 'http:' && signedBase.protocol !== 'https:') || signedBase.search || signedBase.hash) {
+    if (
+      (signedBase.protocol !== 'http:' && signedBase.protocol !== 'https:') ||
+      signedBase.search ||
+      signedBase.hash
+    ) {
       throw new Error('STORAGE_SIGNED_URL_BASE_URL must be an http(s) URL without query or hash');
     }
   }
@@ -203,8 +235,7 @@ export function loadAppConfig() {
   const webPort = env.WEB_PORT ?? 5180;
   const webOrigins = parseOrigins(env.WEB_ORIGINS, `http://localhost:${webPort}`);
   const publicBaseUrl =
-    env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') ||
-    `http://localhost:${port}/${env.API_PREFIX}/v1/files`;
+    env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') || `http://localhost:${port}/${env.API_PREFIX}/v1/files`;
   // App-served signed URLs (LocalDisk) need stable HMAC keys; dev/test fall back to a
   // derivation of AUTH_JWT_SECRET, production requires an explicit FILE_SIGNING_SECRET.
   const signingKeys = [env.FILE_SIGNING_SECRET, env.FILE_SIGNING_SECRET_PREVIOUS]
@@ -213,8 +244,7 @@ export function loadAppConfig() {
   if (signingKeys.length === 0) {
     signingKeys.push(createHash('sha256').update(`${env.AUTH_JWT_SECRET}:file-signing`).digest('hex'));
   }
-  const signedUrlBaseUrl =
-    env.STORAGE_SIGNED_URL_BASE_URL?.replace(/\/$/, '') || `${publicBaseUrl}/content`;
+  const signedUrlBaseUrl = env.STORAGE_SIGNED_URL_BASE_URL?.replace(/\/$/, '') || `${publicBaseUrl}/content`;
   const aiEncryptionKey = env.AI_KEY_ENCRYPTION_SECRET?.trim()
     ? parseAiKeyEncryptionSecret(env.AI_KEY_ENCRYPTION_SECRET)
     : createHash('sha256').update(`${env.AUTH_JWT_SECRET}:ai-key-encryption`).digest();
@@ -246,6 +276,14 @@ export function loadAppConfig() {
     },
     apple: {
       clientIds: [...new Set(stringList(env.APPLE_CLIENT_IDS))],
+      revocation:
+        env.APPLE_TEAM_ID?.trim() && env.APPLE_KEY_ID?.trim() && env.APPLE_PRIVATE_KEY?.trim()
+          ? {
+              teamId: env.APPLE_TEAM_ID.trim(),
+              keyId: env.APPLE_KEY_ID.trim(),
+              privateKeyPem: env.APPLE_PRIVATE_KEY.trim().replace(/\\n/g, '\n'),
+            }
+          : null,
     },
     storage: {
       driver: env.STORAGE_DRIVER,

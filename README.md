@@ -206,6 +206,15 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 官方包用法：`AiModule.forRootAsync` 在启动时把启用的 feature 注册成模型（`models[code]`，默认重试 2 次）；供应商 `apiKey` 用 AES-256-GCM 加密存库（`v1.<iv>.<tag>.<data>` base64url，`AI_KEY_ENCRYPTION_SECRET` 为 32 字节 base64；开发/测试未配时从 `AUTH_JWT_SECRET` 派生），接口只回显 `apiKeyLast4`。模型名、Base URL、API Key、供应商类型在启动时固定，改动后需重启 API；feature 的 `enabled`、`timeoutMs` 与 `maxOutputTokens` 每次调用实时生效。DB 没有任何启用 feature 时注册占位模型 `default`（指向本地不可达地址），保证空库/新环境可启动，网关在查询 feature 时就会拦截，不会真调用它。
 - 管理台已提供「AI 能力与模型配置」面板：新增/测试供应商、启停、轮换密钥（只写不读，仅展示末四位）、新增/覆盖功能路由。
 
+**账号导出与注销（P4 合规）**
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/v1/users/me/export` | 导出当前账号的全部平台数据（`Content-Disposition: attachment; filename="account-export.json"`）：`user`（资料与头像 URL）、`identities`（Apple 身份与邮箱）、`memberships`（含非 active 记录）、`tenants`（仅当前用户为 active 成员且租户 active）：每个租户的 `role`、`usage`（套餐限额 + 存储 / 本月 AI 用量）、`files`（active 文件元数据 + `downloadUrl`；私有文件为 10 分钟签名 URL、公开文件为永久 URL）、`business.sampleItems`（示例业务表，接入 danna/myhospital 时在 `AccountService.exportAccount` 的 business 段追加各自业务数据） |
+| DELETE | `/api/v1/users/me` | 204；可选 body `{ authorizationCode? }`。按租户逐个加锁处理：个人租户（调用者是唯一 active 成员且为 owner）直接删除租户及其级联数据，并把 active 文件对象通过 outbox `file.deleted` 异步删除；共享租户若还有其他 active owner，或调用者只是 admin/member，则仅移除成员关系并写审计 `member.account_deleted`；若调用者是共享租户最后一个 active owner 但仍有其他 active 成员 → **409** `{ code: 'TENANT_TRANSFER_REQUIRED', resource: '<tenantId>' }` 且事务回滚（需先在成员管理里把他人升为 owner）。提交后撤销该用户全部 refresh token（`revokeAll`），头像通过 outbox `user.objects.deleted` 异步删除，最后硬删用户（Apple 身份、membership 级联，文件 `uploaded_by` / 业务数据 `created_by` 置空） |
+
+- **Sign in with Apple 撤回（可选）**：配置 `APPLE_TEAM_ID`、`APPLE_KEY_ID`、`APPLE_PRIVATE_KEY`（PKCS#8 PEM，可带 `\n` 转义，三项必须同时配置且需 `APPLE_CLIENT_IDS`）后，`DELETE /users/me` 若携带 iOS 登录时拿到的 `authorizationCode`，后端会用 ES256 `client_secret` 向 Apple 换取 refresh token 并调用 `/auth/revoke` 撤回授权；未配置或 Apple 调用失败只记日志，不阻塞账号删除。
+
 ## 已实现的功能要点
 
 - 双认证域隔离：tenant token 在 `/admin/*` 返回 401；admin token（不同密钥/iss/aud）访问 tenant 接口同样返回 401（无跨域）。
@@ -217,7 +226,8 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额在调用前判定；每次调用写事件 + 原子累加 feature/租户合计两类计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情（成员 + 用量 + 改套餐 + 配额覆写）→ 启停（tenant/user status patch）→ 平台健康卡片 → AI 能力与模型配置（供应商、密钥轮换、测试、功能路由）；管理能力通过 Bearer token 传递，不依赖 cookie。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例）。
+- 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销、可选 Apple 授权撤回；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
+- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai / account，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例、账号注销个人租户/共享租户 409/outbox 清理/导出用例）。
 
 ## 常用脚本（根目录）
 

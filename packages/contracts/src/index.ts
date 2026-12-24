@@ -7,3 +7,4 @@ export * from './sample.js';
 export * from './files.js';
 export * from './ai.js';
 export * from './entitlements.js';
+export * from './account.js';

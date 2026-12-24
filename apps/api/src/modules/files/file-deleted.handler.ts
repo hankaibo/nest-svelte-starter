@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnOutboxMessage, type OutboxHandlerContext } from '@nestjs/outbox';
+import {
+  USER_OBJECTS_DELETED_TOPIC,
+  type UserObjectsDeletedPayload,
+} from '@modules/account/account.service.js';
 import { FILE_DELETED_TOPIC, FilesService, type FileDeletedPayload } from './files.service.js';
 
 /**
@@ -17,6 +21,19 @@ export class FileDeletedHandler {
     await this.filesService.removeKey(payload.key);
     this.logger.log(
       `file.deleted handled (message=${context.message.id}, attempt=${context.attempt}): file=${payload.fileId} key=${payload.key}`,
+    );
+  }
+
+  @OnOutboxMessage(USER_OBJECTS_DELETED_TOPIC, { consumer: 'users-objects-cleanup' })
+  async onUserObjectsDeleted(
+    payload: UserObjectsDeletedPayload,
+    context: OutboxHandlerContext,
+  ): Promise<void> {
+    for (const key of payload.keys) {
+      await this.filesService.removeKey(key);
+    }
+    this.logger.log(
+      `user.objects.deleted handled (message=${context.message.id}, attempt=${context.attempt}): user=${payload.userId} objects=${payload.keys.length}`,
     );
   }
 }
