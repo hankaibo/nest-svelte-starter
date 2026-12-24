@@ -7,6 +7,7 @@ import pg from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { resolve } from 'node:path';
+import { rmSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppModule } from '../src/app.module.js';
@@ -124,6 +125,9 @@ describe('API (e2e)', () => {
   afterAll(async () => {
     await app?.close();
     await pool?.end();
+    if (process.env.STORAGE_LOCAL_DIR) {
+      rmSync(process.env.STORAGE_LOCAL_DIR, { recursive: true, force: true });
+    }
   });
 
   beforeEach(async () => {
@@ -640,6 +644,62 @@ describe('API (e2e)', () => {
       const res = await asUser('patch', '/api/v1/admin/users/00000000-0000-4000-8000-000000000000/roles', {
         roles: ['user'],
       });
+      expect(res.status).toBe(404);
+    });
+  });
+
+  describe('files', () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const FILES_MAX_SIZE = 5 * 1024 * 1024;
+
+    const uploadFile = (body: Buffer, filename = 'avatar.png', contentType = 'image/png') => {
+      let pending = request(app.getHttpServer())
+        .post('/api/v1/files')
+        .set('Origin', WEB_ORIGIN);
+      if (cookieJar) pending = pending.set('Cookie', cookieJar);
+      return pending.attach('file', body, { filename, contentType });
+    };
+
+    it('requires sign-in to upload', async () => {
+      const res = await uploadFile(PNG);
+      expect(res.status).toBe(401);
+    });
+
+    it('uploads a real PNG with a UUID key and serves it inline across origins', async () => {
+      await signUp();
+      const uploaded = await uploadFile(PNG);
+      expect(uploaded.status).toBe(201);
+      expect(uploaded.body.key).toMatch(/^[0-9a-f-]+\.png$/);
+      expect(uploaded.body.contentType).toBe('image/png');
+      expect(uploaded.body.size).toBe(PNG.length);
+      expect(uploaded.body.url).toBe(`http://localhost:4100/api/v1/files/${uploaded.body.key}`);
+
+      const served = await request(app.getHttpServer()).get(new URL(uploaded.body.url).pathname);
+      expect(served.status).toBe(200);
+      expect(served.headers['content-type']).toBe('image/png');
+      expect(served.headers['x-content-type-options']).toBe('nosniff');
+      expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');
+      expect(served.headers['cache-control']).toContain('immutable');
+      expect(served.body).toEqual(PNG);
+    });
+
+    it('rejects a file whose bytes do not match its declared image type', async () => {
+      await signUp();
+      const res = await uploadFile(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'fake.png');
+      expect(res.status).toBe(415);
+    });
+
+    it('rejects files over the size limit before writing them', async () => {
+      await signUp();
+      const res = await uploadFile(Buffer.concat([PNG, Buffer.alloc(FILES_MAX_SIZE + 1)]));
+      expect(res.status).toBe(413);
+    });
+
+    it('answers 404 for an unknown key', async () => {
+      const res = await request(app.getHttpServer()).get('/api/v1/files/does-not-exist.png');
       expect(res.status).toBe(404);
     });
   });

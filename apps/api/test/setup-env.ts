@@ -1,3 +1,7 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 // Environment for the e2e run. Loaded before any app module so ConfigModule picks it up.
 // Override TEST_DATABASE_URL to point at another database.
 process.env.NODE_ENV = 'test';
@@ -17,3 +21,5 @@ process.env.AUTH_PASSWORD_RESET_URL = 'http://localhost:5180/reset-password';
 process.env.AUTH_MAGIC_LINK_URL = 'http://localhost:5180/magic-link';
 process.env.MAIL_FROM = 'Test <no-reply@starter.test>';
 process.env.MAIL_SMTP_URL = '';
+process.env.STORAGE_LOCAL_DIR = mkdtempSync(join(tmpdir(), 'starter-uploads-'));
+process.env.STORAGE_PUBLIC_BASE_URL = 'http://localhost:4100/api/v1/files';
