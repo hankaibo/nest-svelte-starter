@@ -1,4 +1,8 @@
 import { Module } from '@nestjs/common';
+import { TenantPolicy } from './tenant-policy.js';
 
-@Module({})
+@Module({
+  providers: [TenantPolicy],
+  exports: [TenantPolicy],
+})
 export class TenantsModule {}
