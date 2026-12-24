@@ -8,4 +8,8 @@ export class TenantPolicy {
   signedIn(user: AuthUser | null): boolean {
     return user !== null;
   }
+
+  manageMembers(user: AuthUser | null): boolean {
+    return user !== null && (user.role === 'owner' || user.role === 'admin');
+  }
 }
