@@ -23,9 +23,9 @@
 	async function handleLogout() {
 		loggingOut = true;
 		try {
-			await auth.logout();
+			auth.logout();
 			toast.success('已退出登录');
-			await goto(resolve('/'));
+			await goto(resolve('/(admin-auth)/login'));
 		} catch (error) {
 			toast.error(errorMessage(error));
 		} finally {
@@ -45,22 +45,14 @@
 		</a>
 
 		<nav class="ml-4 hidden items-center gap-1 text-sm sm:flex">
-			<a
-				href={resolve('/')}
-				class="rounded-md px-3 py-1.5 transition-colors {isActive('/')
-					? 'bg-muted font-medium'
-					: 'text-muted-foreground hover:text-foreground'}"
-			>
-				首页
-			</a>
 			{#if auth.user}
 				<a
-					href={resolve('/(app)/dashboard')}
-					class="rounded-md px-3 py-1.5 transition-colors {isActive('/dashboard')
+					href={resolve('/(admin)/dashboard')}
+					class="rounded-md px-3 py-1.5 transition-colors {isActive('/(admin)/dashboard')
 						? 'bg-muted font-medium'
 						: 'text-muted-foreground hover:text-foreground'}"
 				>
-					后台管理
+					控制台
 				</a>
 			{/if}
 		</nav>
@@ -77,9 +69,6 @@
 							aria-label="账户菜单"
 						>
 							<Avatar.Root class="size-8">
-								{#if auth.user?.avatarUrl}
-									<Avatar.Image src={auth.user.avatarUrl} alt="头像" />
-								{/if}
 								<Avatar.Fallback class="text-xs">{initials}</Avatar.Fallback>
 							</Avatar.Root>
 						</button>
@@ -87,15 +76,17 @@
 					<DropdownMenu.Content align="end" class="w-56">
 						<DropdownMenu.Label>
 							<div class="flex flex-col">
-								<span class="truncate font-medium">{auth.user.displayName || '未设置昵称'}</span>
+								<span class="truncate font-medium">
+									{auth.user.displayName || auth.user.email}
+								</span>
 								<span class="truncate text-xs font-normal text-muted-foreground">
 									{auth.user.email}
 								</span>
 							</div>
 						</DropdownMenu.Label>
 						<DropdownMenu.Separator />
-						<DropdownMenu.Item onSelect={() => goto(resolve('/(app)/dashboard'))}>
-							后台管理
+						<DropdownMenu.Item onSelect={() => goto(resolve('/(admin)/dashboard'))}>
+							控制台
 						</DropdownMenu.Item>
 						<DropdownMenu.Item variant="destructive" disabled={loggingOut} onSelect={handleLogout}>
 							{loggingOut ? '正在退出…' : '退出登录'}
@@ -103,8 +94,7 @@
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			{:else}
-				<Button href="/login" variant="ghost" size="sm">登录</Button>
-				<Button href="/register" size="sm">免费注册</Button>
+				<Button href={resolve('/(admin-auth)/login')} variant="ghost" size="sm">登录控制台</Button>
 			{/if}
 		</div>
 	</div>

@@ -2,9 +2,8 @@
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/api/admin.js';
-	import { ApiError, errorMessage } from '#lib/api/client.js';
-	import type { AdminUserRecord } from '#lib/api/types.js';
-	import { auth } from '#lib/auth.svelte.js';
+	import { errorMessage } from '#lib/api/client.js';
+	import type { AdminTenantUser, AdminUserDetail } from '#lib/api/types.js';
 	import { formatDate } from '#lib/redirect.js';
 	import * as Avatar from '#lib/components/ui/avatar/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -14,44 +13,33 @@
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import SearchIcon from '@lucide/svelte/icons/search';
-	import ShieldIcon from '@lucide/svelte/icons/shield';
-	import ShieldOffIcon from '@lucide/svelte/icons/shield-off';
 	import UserCheckIcon from '@lucide/svelte/icons/user-check';
 	import UserXIcon from '@lucide/svelte/icons/user-x';
 	import XIcon from '@lucide/svelte/icons/x';
 
 	const PAGE_SIZE = 20;
 
-	let users = $state<AdminUserRecord[]>([]);
+	let users = $state<AdminTenantUser[]>([]);
 	let total = $state(0);
 	let pageNumber = $state(1);
 	let hasNextPage = $state(false);
 	let loading = $state(true);
 	let loadError = $state('');
-	let forbidden = $state(false);
 
 	let searchInput = $state('');
 	let activeSearch = $state('');
 	let busyId = $state<string | null>(null);
+	let detail = $state<AdminUserDetail | null>(null);
+	let detailId = $state<string | null>(null);
+	let detailLoading = $state(false);
 
-	const isAdmin = $derived(auth.user?.roles.includes('admin') ?? false);
-
-	function isDisabled(user: AdminUserRecord): boolean {
-		return user.disabledAt !== null;
-	}
-
-	function userInitials(user: AdminUserRecord): string {
-		return (user.displayName || user.email || '?').trim().slice(0, 2).toUpperCase();
-	}
-
-	function roleLabel(roles: readonly string[]): string {
-		return roles.includes('admin') ? '管理员' : '普通用户';
-	}
+	const isDisabled = (user: AdminTenantUser) => user.disabledAt !== null;
+	const initials = (user: AdminTenantUser) =>
+		(user.displayName || '?').trim().slice(0, 2).toUpperCase();
 
 	async function loadUsers() {
 		loading = true;
 		loadError = '';
-		forbidden = false;
 		try {
 			const data = await adminApi.listUsers({
 				page: pageNumber,
@@ -62,11 +50,7 @@
 			total = data.total;
 			hasNextPage = data.hasNextPage;
 		} catch (error) {
-			if (error instanceof ApiError && error.status === 403) {
-				forbidden = true;
-				users = [];
-				return;
-			}
+			users = [];
 			loadError = errorMessage(error);
 		} finally {
 			loading = false;
@@ -87,20 +71,25 @@
 		void loadUsers();
 	}
 
-	async function toggleAdmin(user: AdminUserRecord) {
-		const makeAdmin = !user.roles.includes('admin');
-		const label = makeAdmin ? '设为管理员' : '取消管理员';
-		if (!confirm(`确认将 ${user.email} ${label}？`)) return;
+	async function toggleDisabled(user: AdminTenantUser) {
+		const disable = !isDisabled(user);
+		const label = disable ? '禁用' : '启用';
+		if (
+			!confirm(
+				`确认${label}用户「${user.displayName || user.id}」？${disable ? '其刷新令牌将失效。' : ''}`
+			)
+		) {
+			return;
+		}
 		busyId = user.id;
 		try {
-			const updated = await adminApi.updateRoles(user.id, {
-				roles: makeAdmin ? ['user', 'admin'] : ['user']
-			});
-			users = users.map((item) => (item.id === updated.id ? updated : item));
-			if (auth.user?.id === updated.id) {
-				auth.setUser({ ...auth.user, roles: updated.roles });
-			}
+			await adminApi.setUserStatus(user.id, { disabled: disable });
 			toast.success(`已${label}`);
+			await loadUsers();
+			if (detailId === user.id) {
+				detail = null;
+				detailId = null;
+			}
 		} catch (error) {
 			toast.error(errorMessage(error));
 		} finally {
@@ -108,19 +97,21 @@
 		}
 	}
 
-	async function toggleDisabled(user: AdminUserRecord) {
-		const disable = !isDisabled(user);
-		const label = disable ? '禁用' : '启用';
-		if (!confirm(`确认${label} ${user.email}？${disable ? '该用户现有会话将失效。' : ''}`)) return;
-		busyId = user.id;
+	async function showDetail(id: string) {
+		if (detailId === id) {
+			detail = null;
+			detailId = null;
+			return;
+		}
+		detailId = id;
+		detailLoading = true;
+		detail = null;
 		try {
-			const updated = await adminApi.setStatus(user.id, { disabled: disable });
-			users = users.map((item) => (item.id === updated.id ? updated : item));
-			toast.success(`已${label}`);
+			detail = await adminApi.getUser(id);
 		} catch (error) {
 			toast.error(errorMessage(error));
 		} finally {
-			busyId = null;
+			detailLoading = false;
 		}
 	}
 
@@ -133,10 +124,10 @@
 	<Card.Header class="gap-4">
 		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div>
-				<Card.Title class="text-xl">用户管理</Card.Title>
-				<Card.Description>查看用户、调整角色与启用状态（仅管理员）。</Card.Description>
+				<Card.Title class="text-xl">租户用户</Card.Title>
+				<Card.Description>查看 Sign in with Apple 用户，管理启用状态。</Card.Description>
 			</div>
-			{#if !loading && !forbidden}
+			{#if !loading && !loadError}
 				<Badge variant="secondary">{total} 位用户</Badge>
 			{/if}
 		</div>
@@ -146,7 +137,7 @@
 				<SearchIcon
 					class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
 				/>
-				<Input bind:value={searchInput} placeholder="按邮箱或昵称搜索…" class="pl-8" />
+				<Input bind:value={searchInput} placeholder="按昵称搜索…" class="pl-8" />
 			</div>
 			<Button type="submit" variant="outline">搜索</Button>
 			{#if activeSearch}
@@ -168,12 +159,6 @@
 			{#each Array.from({ length: 5 }, (_, i) => i) as i (i)}
 				<Skeleton class="h-14 w-full" />
 			{/each}
-		{:else if forbidden || !isAdmin}
-			<div
-				class="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground"
-			>
-				需要管理员权限才能访问用户管理。
-			</div>
 		{:else if loadError}
 			<div class="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-6 text-sm">
 				<p class="font-medium text-destructive">加载失败</p>
@@ -184,7 +169,7 @@
 			<div
 				class="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground"
 			>
-				{activeSearch ? '没有匹配的用户。' : '暂无用户。'}
+				{activeSearch ? '没有匹配的用户。' : '暂无租户用户；iOS 端通过 Apple 登录后会出现在这里。'}
 			</div>
 		{:else}
 			<div class="overflow-x-auto">
@@ -194,6 +179,7 @@
 							<th class="px-2 py-2 font-medium">用户</th>
 							<th class="px-2 py-2 font-medium">角色</th>
 							<th class="px-2 py-2 font-medium">状态</th>
+							<th class="px-2 py-2 font-medium">所属租户 ID</th>
 							<th class="px-2 py-2 font-medium">创建时间</th>
 							<th class="px-2 py-2 text-right font-medium">操作</th>
 						</tr>
@@ -207,41 +193,33 @@
 											{#if user.avatarUrl}
 												<Avatar.Image src={user.avatarUrl} alt="头像" />
 											{/if}
-											<Avatar.Fallback class="text-xs">{userInitials(user)}</Avatar.Fallback>
+											<Avatar.Fallback class="text-xs">{initials(user)}</Avatar.Fallback>
 										</Avatar.Root>
 										<div class="min-w-0">
 											<div class="font-medium">{user.displayName || '未设置昵称'}</div>
-											<div class="truncate text-xs text-muted-foreground">{user.email}</div>
+											<div class="truncate font-mono text-xs text-muted-foreground">{user.id}</div>
 										</div>
 									</div>
 								</td>
-								<td class="px-2 py-3">
-									<Badge variant={user.roles.includes('admin') ? 'default' : 'secondary'}>
-										{roleLabel(user.roles)}
-									</Badge>
-								</td>
+								<td class="px-2 py-3"><Badge variant="secondary">{user.role}</Badge></td>
 								<td class="px-2 py-3">
 									<Badge variant={isDisabled(user) ? 'destructive' : 'outline'}>
 										{isDisabled(user) ? '已禁用' : '正常'}
 									</Badge>
 								</td>
+								<td class="px-2 py-3 font-mono text-xs text-muted-foreground">
+									{user.tenantId.slice(0, 8)}…
+								</td>
 								<td class="px-2 py-3 text-muted-foreground">{formatDate(user.createdAt)}</td>
 								<td class="px-2 py-3">
 									<div class="flex justify-end gap-2">
 										<Button
-											variant="outline"
+											variant="ghost"
 											size="sm"
-											disabled={busyId === user.id}
-											onclick={() => toggleAdmin(user)}
+											disabled={detailLoading && detailId === user.id}
+											onclick={() => showDetail(user.id)}
 										>
-											{#if busyId === user.id}
-												<Spinner class="size-3.5" />
-											{:else if user.roles.includes('admin')}
-												<ShieldOffIcon class="size-3.5" />
-											{:else}
-												<ShieldIcon class="size-3.5" />
-											{/if}
-											{user.roles.includes('admin') ? '取消管理员' : '设为管理员'}
+											{detailId === user.id ? '收起详情' : '详情'}
 										</Button>
 										<Button
 											variant={isDisabled(user) ? 'secondary' : 'outline'}
@@ -261,6 +239,31 @@
 									</div>
 								</td>
 							</tr>
+							{#if detailId === user.id}
+								<tr class="bg-muted/40">
+									<td colspan="6" class="px-4 py-3 text-xs">
+										{#if detailLoading}
+											<div class="flex items-center gap-2 text-muted-foreground">
+												<Spinner class="size-3.5" /> 正在读取详情…
+											</div>
+										{:else if detail}
+											<div class="grid gap-2 sm:grid-cols-2">
+												<p>
+													所属租户：{detail.tenantName}
+													<span class="font-mono text-muted-foreground">({detail.tenantId})</span>
+												</p>
+												<p>成员状态：{detail.status} · 角色：{detail.role}</p>
+												<p>
+													Apple 身份：{detail.identities
+														.map((item) => `${item.provider}:${item.providerSubject}`)
+														.join('、') || '无'}
+												</p>
+												<p>头像：{detail.avatarKey ?? '未设置'}</p>
+											</div>
+										{/if}
+									</td>
+								</tr>
+							{/if}
 						{/each}
 					</tbody>
 				</table>
@@ -268,7 +271,7 @@
 		{/if}
 	</Card.Content>
 
-	{#if !loading && !forbidden && !loadError && (pageNumber > 1 || hasNextPage)}
+	{#if !loading && !loadError && (pageNumber > 1 || hasNextPage)}
 		<Card.Footer class="justify-between border-t">
 			<p class="text-sm text-muted-foreground">第 {pageNumber} 页</p>
 			<div class="flex gap-2">

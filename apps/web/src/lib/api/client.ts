@@ -1,4 +1,5 @@
 import { PUBLIC_API_BASE } from '$app/env/public';
+import { clearAdminToken, getAdminToken } from './admin-token.js';
 
 export const API_BASE = PUBLIC_API_BASE;
 
@@ -37,7 +38,7 @@ interface RequestOptions {
 	signal?: AbortSignal;
 }
 
-/** Shared parsing of the backend's HTTP status + error envelope for browser and server API calls. */
+/** Shared parsing of the backend's HTTP status + error envelope for browser API calls. */
 export async function parseApiResponse<T>(response: Response): Promise<T> {
 	if (response.status === 204) {
 		return undefined as T;
@@ -59,9 +60,20 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 	return payload as T;
 }
 
+function authHeaders(): Record<string, string> {
+	const token = getAdminToken();
+	return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+function handleUnauthorized(response: Response): void {
+	if (response.status === 401) {
+		clearAdminToken();
+	}
+}
+
 /**
  * Thin fetch wrapper for the NestJS API.
- * Cookies travel with `credentials: 'include'`: same-origin `/api/v1` in dev, `PUBLIC_API_BASE` in production.
+ * Uses direct JSON data responses and an admin Bearer token; no cookies are sent.
  */
 export async function api<T>(path: string, options: RequestOptions = {}): Promise<T> {
 	const { method = 'GET', body, signal } = options;
@@ -70,8 +82,10 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 	try {
 		response = await fetch(`${API_BASE}${path}`, {
 			method,
-			credentials: 'include',
-			headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+			headers: {
+				...authHeaders(),
+				...(body === undefined ? {} : { 'Content-Type': 'application/json' })
+			},
 			body: body === undefined ? undefined : JSON.stringify(body),
 			signal
 		});
@@ -82,12 +96,11 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 		throw new ApiError('无法连接到 API 服务，请确认后端已启动', 0);
 	}
 
+	handleUnauthorized(response);
 	return parseApiResponse<T>(response);
 }
 
-/**
- * Uploads multipart FormData; the browser must set the Content-Type boundary itself.
- */
+/** Posts multipart FormData; the browser must set the Content-Type boundary itself. */
 export async function apiUpload<T>(
 	path: string,
 	body: FormData,
@@ -97,7 +110,7 @@ export async function apiUpload<T>(
 	try {
 		response = await fetch(`${API_BASE}${path}`, {
 			method: 'POST',
-			credentials: 'include',
+			headers: authHeaders(),
 			body,
 			signal: options.signal
 		});
@@ -108,5 +121,6 @@ export async function apiUpload<T>(
 		throw new ApiError('无法连接到 API 服务，请确认后端已启动', 0);
 	}
 
+	handleUnauthorized(response);
 	return parseApiResponse<T>(response);
 }

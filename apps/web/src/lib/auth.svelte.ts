@@ -1,13 +1,11 @@
-import { authApi } from './api/auth';
-import { ApiError } from './api/client';
-import type { AuthUser } from './api/types';
+import { getAdminToken } from './api/admin-token.js';
+import { adminAuthApi } from './api/admin-auth.js';
+import { ApiError } from './api/client.js';
+import type { AdminUser } from './api/types.js';
 
-/**
- * Small rune-based auth store shared by the header and the dashboard.
- * The source of truth is the HttpOnly session cookie; this only mirrors `/auth/me`.
- */
-class AuthStore {
-	user = $state<AuthUser | null>(null);
+/** Admin-only rune store, mirroring `/admin/auth/me` for the developer console header. */
+class AdminAuthStore {
+	user = $state<AdminUser | null>(null);
 	loading = $state(true);
 	#started = false;
 
@@ -20,8 +18,13 @@ class AuthStore {
 	}
 
 	async refresh(): Promise<void> {
+		if (!getAdminToken()) {
+			this.user = null;
+			this.loading = false;
+			return;
+		}
 		try {
-			this.user = await authApi.me();
+			this.user = await adminAuthApi.me();
 		} catch (error) {
 			if (error instanceof ApiError && error.status === 401) {
 				this.user = null;
@@ -33,15 +36,15 @@ class AuthStore {
 		}
 	}
 
-	setUser(user: AuthUser | null): void {
+	setUser(user: AdminUser | null): void {
 		this.user = user;
 		this.loading = false;
 	}
 
-	async logout(): Promise<void> {
-		await authApi.signOut();
+	logout(): void {
+		adminAuthApi.signOut();
 		this.user = null;
 	}
 }
 
-export const auth = new AuthStore();
+export const auth = new AdminAuthStore();
