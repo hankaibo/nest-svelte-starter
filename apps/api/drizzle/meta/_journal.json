@@ -57,6 +57,13 @@
       "when": 1798119756319,
       "tag": "0007_smooth_thor",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798154311733,
+      "tag": "0008_normal_clint_barton",
+      "breakpoints": true
     }
   ]
 }

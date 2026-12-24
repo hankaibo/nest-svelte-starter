@@ -48,6 +48,14 @@ export class SampleRepository {
     return [rows, count];
   }
 
+  async exportAll(tenantId: string): Promise<SampleItemRow[]> {
+    return this.db
+      .select()
+      .from(sampleItems)
+      .where(eq(sampleItems.tenantId, tenantId))
+      .orderBy(sampleItems.createdAt, sampleItems.id);
+  }
+
   async findOne(tenantId: string, id: string): Promise<SampleItemRow | null> {
     const [row] = await this.db
       .select()
@@ -61,6 +69,7 @@ export class SampleRepository {
     tenantId: string,
     id: string,
     patch: UpdateSampleItemInput,
+    conn: SampleExecutor = this.db,
   ): Promise<SampleItemRow | null> {
     const values: Partial<typeof sampleItems.$inferInsert> = {};
     if (patch.title !== undefined) values.title = patch.title;
@@ -68,7 +77,7 @@ export class SampleRepository {
     if (patch.title !== undefined || patch.content !== undefined) {
       values.updatedAt = new Date();
     }
-    const [row] = await this.db
+    const [row] = await conn
       .update(sampleItems)
       .set(values)
       .where(and(eq(sampleItems.id, id), eq(sampleItems.tenantId, tenantId)))
@@ -76,8 +85,12 @@ export class SampleRepository {
     return row ?? null;
   }
 
-  async remove(tenantId: string, id: string): Promise<SampleItemRow | null> {
-    const [row] = await this.db
+  async remove(
+    tenantId: string,
+    id: string,
+    conn: SampleExecutor = this.db,
+  ): Promise<SampleItemRow | null> {
+    const [row] = await conn
       .delete(sampleItems)
       .where(and(eq(sampleItems.id, id), eq(sampleItems.tenantId, tenantId)))
       .returning();

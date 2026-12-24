@@ -11,9 +11,11 @@ import {
 } from '@core/database/schema/index.js';
 import {
   PLAN_SOURCE_VALUES,
+  TENANT_KIND_VALUES,
   TENANT_ROLE_VALUES,
   type MyTenant,
   type PlanSource,
+  type TenantKind,
   type TenantMember,
   type TenantRole,
 } from '@starter/contracts';
@@ -23,6 +25,9 @@ export const asTenantRole = (value: string): TenantRole =>
 
 export const asPlanSource = (value: string): PlanSource =>
   PLAN_SOURCE_VALUES.includes(value as PlanSource) ? (value as PlanSource) : 'default';
+
+export const asTenantKind = (value: string): TenantKind =>
+  TENANT_KIND_VALUES.includes(value as TenantKind) ? (value as TenantKind) : 'team';
 
 export interface TenantMemberRow {
   membership: MembershipRow;
@@ -43,9 +48,58 @@ export const toTenantMember = (row: TenantMemberRow): TenantMember => ({
 export class TenantsRepository {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
-  async insertTenant(conn: DbExecutor, values: { name: string; slug: string }): Promise<TenantRow> {
+  async insertTenant(
+    conn: DbExecutor,
+    values: { name: string; slug: string; kind?: TenantKind },
+  ): Promise<TenantRow> {
     const [row] = await conn.insert(tenants).values(values).returning();
     return row!;
+  }
+
+  /** Serializes per-user personal-tenant provisioning without a global lock. */
+  async lockUser(
+    conn: DbExecutor,
+    userId: string,
+  ): Promise<{ id: string; displayName: string | null } | null> {
+    const [row] = await conn
+      .select({ id: users.id, displayName: users.displayName })
+      .from(users)
+      .where(eq(users.id, userId))
+      .for('update');
+    return row ?? null;
+  }
+
+  async findPersonalTenant(conn: DbExecutor, userId: string): Promise<MyTenant | null> {
+    const [row] = await conn
+      .select({
+        id: tenants.id,
+        name: tenants.name,
+        slug: tenants.slug,
+        kind: tenants.kind,
+        role: memberships.role,
+        joinedAt: memberships.createdAt,
+      })
+      .from(memberships)
+      .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
+      .where(
+        and(
+          eq(memberships.userId, userId),
+          eq(memberships.status, 'active'),
+          eq(tenants.status, 'active'),
+          eq(tenants.kind, 'personal'),
+        ),
+      )
+      .orderBy(asc(memberships.createdAt), asc(tenants.id))
+      .limit(1);
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      kind: asTenantKind(row.kind),
+      role: asTenantRole(row.role),
+      joinedAt: row.joinedAt.toISOString(),
+    };
   }
 
   async insertMembership(
@@ -81,6 +135,7 @@ export class TenantsRepository {
         id: tenants.id,
         name: tenants.name,
         slug: tenants.slug,
+        kind: tenants.kind,
         role: memberships.role,
         joinedAt: memberships.createdAt,
       })
@@ -94,6 +149,7 @@ export class TenantsRepository {
       id: row.id,
       name: row.name,
       slug: row.slug,
+      kind: asTenantKind(row.kind),
       role: asTenantRole(row.role),
       joinedAt: row.joinedAt.toISOString(),
     }));

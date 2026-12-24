@@ -27,18 +27,11 @@ export const accountExportFileSchema = z.object({
   downloadUrlExpiresAt: z.string().datetime().nullable(),
 });
 
-/** Business data available in the scaffold; apps add their own tables here (see README P4). */
-export const accountExportBusinessSchema = z.object({
-  sampleItems: z.array(
-    z.object({
-      id: uuidSchema,
-      title: z.string(),
-      content: z.string().nullable(),
-      createdAt: z.string().datetime(),
-      updatedAt: z.string().datetime(),
-    }),
-  ),
-});
+/**
+ * Business data keyed by contributor name. The scaffold registers `sampleItems`; app modules
+ * register their own keys through `AccountExportRegistry`.
+ */
+export const accountExportBusinessSchema = z.record(z.string(), z.unknown());
 
 export const accountExportTenantSchema = z.object({
   id: uuidSchema,

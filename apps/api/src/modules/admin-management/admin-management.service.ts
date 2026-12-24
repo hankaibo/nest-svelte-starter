@@ -13,7 +13,7 @@ import type {
 } from '@starter/contracts';
 import type { TenantRow, UserRow } from '@core/database/schema/index.js';
 import { paginate } from '@shared/pagination.js';
-import { asPlanSource } from '@modules/tenants/tenants.repository.js';
+import { asTenantKind, asPlanSource } from '@modules/tenants/tenants.repository.js';
 import { AdminManagementRepository } from './admin-management.repository.js';
 
 type StorageUrl = (key: string) => string;
@@ -27,6 +27,7 @@ const toTenant = (row: TenantRow): Tenant => ({
   id: row.id,
   name: row.name,
   slug: row.slug,
+  kind: asTenantKind(row.kind),
   status: row.status === 'disabled' ? 'disabled' : 'active',
   plan: row.plan,
   planSource: asPlanSource(row.planSource),

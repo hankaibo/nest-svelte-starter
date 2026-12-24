@@ -392,6 +392,9 @@
 						<Card.Description class="mt-1 flex flex-wrap items-center gap-2">
 							{#if detail}
 								<span class="font-mono text-xs">{detail.slug}</span>
+								<Badge variant="secondary">
+									{detail.kind === 'personal' ? '个人租户' : '团队租户'}
+								</Badge>
 								<Badge variant="outline">{detail.plan}</Badge>
 								<Badge variant="secondary">
 									{detail.planSource === 'apple_iap'

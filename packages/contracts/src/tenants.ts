@@ -4,6 +4,10 @@ import { uuidSchema } from "./common.js";
 
 export const TENANT_STATUS_VALUES = ["active", "disabled"] as const;
 
+/** `personal`: single-user tenant auto-provisioned per user; `team`: shared tenant. */
+export const TENANT_KIND_VALUES = ["personal", "team"] as const;
+export type TenantKind = (typeof TENANT_KIND_VALUES)[number];
+
 /** Origin of the current `tenants.plan`: default free, admin manual override, or Apple IAP. */
 export const PLAN_SOURCE_VALUES = ["default", "manual", "apple_iap"] as const;
 export type PlanSource = (typeof PLAN_SOURCE_VALUES)[number];
@@ -12,6 +16,7 @@ export const tenantSchema = z.object({
   id: uuidSchema,
   name: z.string(),
   slug: z.string(),
+  kind: z.enum(TENANT_KIND_VALUES),
   status: z.enum(TENANT_STATUS_VALUES),
   plan: z.string(),
   planSource: z.enum(PLAN_SOURCE_VALUES),
@@ -42,6 +47,7 @@ export const myTenantSchema = z.object({
   id: uuidSchema,
   name: z.string(),
   slug: z.string(),
+  kind: z.enum(TENANT_KIND_VALUES),
   role: z.enum(TENANT_ROLE_VALUES),
   joinedAt: z.string().datetime(),
 });

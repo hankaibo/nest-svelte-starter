@@ -24,6 +24,9 @@ describe('iOS SaaS scaffold schema', () => {
       'platform_admins',
       'refresh_tokens',
       'sample_items',
+      'sync_changes',
+      'sync_mutations',
+      'sync_records',
       'tenant_quota_overrides',
       'tenant_usage',
       'tenants',
@@ -43,6 +46,7 @@ describe('iOS SaaS scaffold schema', () => {
       'updatedAt',
     ]);
     expect(Object.keys(getTableColumns(schema.tenants))).toContain('slug');
+    expect(Object.keys(getTableColumns(schema.tenants))).toContain('kind');
     expect(Object.keys(getTableColumns(schema.users))).toEqual([
       'id',
       'displayName',
@@ -181,6 +185,9 @@ describe('iOS SaaS scaffold schema', () => {
     expect(Object.keys(getTableColumns(schema.tenants))).toContain('planSource');
     expect(Object.keys(getTableColumns(schema.appleSubscriptions))).toContain('originalTransactionId');
     expect(Object.keys(getTableColumns(schema.appleSubscriptionNotifications))).toContain('notificationUuid');
+    expect(Object.keys(getTableColumns(schema.syncChanges))).toContain('seq');
+    expect(Object.keys(getTableColumns(schema.syncRecords))).toContain('version');
+    expect(Object.keys(getTableColumns(schema.syncMutations))).toContain('idempotencyKey');
   });
 
   it('allows a user to belong to several tenants and unique Apple subjects', () => {

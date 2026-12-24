@@ -51,6 +51,14 @@ export class TenantsController {
     return this.tenantsService.create(user.id, dto);
   }
 
+  @Post('personal')
+  @UseGuards(AuthenticationGuard, AuthorizationGuard)
+  @Can(TenantPolicy, 'signedIn')
+  @ApiOperation({ summary: 'Get or create the caller\'s personal tenant (idempotent)' })
+  ensurePersonal(@CurrentUser() user: SessionUser): Promise<MyTenant> {
+    return this.tenantsService.ensurePersonal(user.id);
+  }
+
   @Patch(':tenantId')
   @UseGuards(AuthenticationGuard, TenantGuard, AuthorizationGuard)
   @MinRole('owner')

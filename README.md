@@ -43,7 +43,8 @@ nest-svelte-starter/
 │   │   │   │   ├── tenants/    # 租户 CRUD、成员与角色、TenantGuard / MinRole / CurrentMembership
 │   │   │   │   ├── entitlements/ # 套餐(plans)、配额覆写、用量查询与 EntitlementService.assertAllowed
 │   │   │   │   ├── audit/      # 审计写入 helper（同事务）+ 审计读取接口
-│   │   │   │   ├── sample/     # 示例资源：/tenants/:tenantId/sample-items + outbox
+│   │   │   │   ├── sync/       # 通用增量同步：变更流拉取、幂等推送、资源处理器注册
+│   │   │   │   ├── sample/     # 示例资源：/sample-items + outbox + 导出贡献者 + 同步资源
 │   │   │   │   ├── files/      # 租户文件上传/签名 URL/配额/头像
 │   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
 │   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members / entitlements）
@@ -140,8 +141,9 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 
 | 方法 | 路径 | 角色要求 | 说明 |
 | --- | --- | --- | --- |
-| GET | `/api/v1/tenants` | 登录 | 我加入的 active 租户 `{ id, name, slug, role, joinedAt }[]` |
-| POST | `/api/v1/tenants` | 登录 | `{ name }` → 201；同一事务建 tenant + owner membership + 审计 `tenant.created` |
+| GET | `/api/v1/tenants` | 登录 | 我加入的 active 租户 `{ id, name, slug, kind, role, joinedAt }[]`；`kind` 为 `personal` 或 `team` |
+| POST | `/api/v1/tenants` | 登录 | `{ name }` → 201，创建 `kind = 'team'` 的团队租户；同一事务建 tenant + owner membership + 审计 `tenant.created` |
+| POST | `/api/v1/tenants/personal` | 登录 | 幂等获取/开通调用者的个人租户（`kind = 'personal'`，调用者为 owner）；并发调用通过锁用户行串行化，只创建一个 |
 | PATCH | `/api/v1/tenants/:tenantId` | owner | 改名；审计 `tenant.renamed` |
 | GET | `/api/v1/tenants/:tenantId/members` | member | active 成员列表 |
 | PATCH | `/api/v1/tenants/:tenantId/members/:userId` | admin | `{ role }`；admin 只能管理 admin/member，owner 才能授予/管理 owner；审计 `member.role_changed` |
@@ -245,11 +247,25 @@ iOS 端接入步骤（StoreKit 2）：
 - 管理台已提供「AI 能力与模型配置」面板：新增/测试供应商、启停、轮换密钥（只写不读，仅展示末四位）、新增/覆盖功能路由。
 - 管理台提供「文件存储」面板（全局容量摘要 + 跨租户文件列表/搜索/状态与可见性筛选/分页）和「审计与事件」面板（审计日志筛选分页 + Outbox 待投递/重试/死信/inbox 概况，可手动刷新）；各面板共用搜索栏、分页、空态、错误重试等管理台组件。
 
+**通用同步（增量拉取 + 幂等推送）**
+
+适合 iOS 离线优先的本地数据同步：每张业务表由 App 自己管理，脚手架只提供变更流、版本号、幂等与冲突检测。
+
+| 方法 | 路径 | 角色要求 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/tenants/:tenantId/sync/changes` | member | 查询 `since`（游标，默认 `0`）、`limit`（1..500，默认 200）、`resources`（逗号分隔）→ `{ cursor, hasMore, changes }`；`changes[]` 含 `seq/resource/recordId/operation(upsert|delete)/version/payload/changedAt`。删除以 `operation=delete, payload=null` 的墓碑保留 |
+| POST | `/api/v1/tenants/:tenantId/sync/push` | member | 批量推送（1..100 条），每条含 `idempotencyKey/resource/recordId/operation/payload/baseVersion?`；整批在一个事务内执行，任一处理器失败全部回滚；返回 `results[]`（`applied` 或 `conflict`） |
+
+- 三张表：`sync_records`（`(tenant_id, resource, record_id)` 当前 `version`，删除记 `deleted_at`）、`sync_changes`（append-only 变更流，`seq bigserial` 全局游标）、`sync_mutations`（`(tenant_id, idempotency_key)` 缓存推送结果，重试直接返回相同结果且不重复写入）。
+- 客户端本地记录使用**客户端生成的 UUID**；首次上传不带 `baseVersion`（或传 `0`），之后带上次看到的 `version`。`baseVersion` 不匹配时不写入业务表，返回 `status: 'conflict'` + 服务端当前 `version` 与 `payload`（由资源处理器的 `read` 提供），由客户端合并后再推。
+- App 接入一张业务表：① 在业务模块实现 `SyncResourceHandler`（`resource`、`apply(conn, ctx)`、可选 `read(conn, tenantId, recordId)`），在 `onModuleInit` 里 `SyncRegistry.register(...)`；② 普通 REST 写接口在同一事务内调用 `SyncRecorder.record(tx, { tenantId, resource, recordId, operation, payload, changedBy })`。示例模块的 `sample_item` 已完整接入（`SampleSyncHandler` + `SampleService`），可复制该模式到 danna 的商品/订单、myhospital 的就诊资料等业务表。
+- `payload` 是完整资源快照（不是增量 patch）；`changedAt` 为服务端时间。`sync_changes` 目前不自动清理，个人/小团队数据量下可长期保留；若以后需要裁剪，应配合快照接口再引入保留期。
+
 **账号导出与注销（P4 合规）**
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/v1/users/me/export` | 导出当前账号的全部平台数据（`Content-Disposition: attachment; filename="account-export.json"`）：`user`（资料与头像 URL）、`identities`（Apple 身份与邮箱）、`memberships`（含非 active 记录）、`tenants`（仅当前用户为 active 成员且租户 active）：每个租户的 `role`、`usage`（套餐限额 + 存储 / 本月 AI 用量）、`files`（active 文件元数据 + `downloadUrl`；私有文件为 10 分钟签名 URL、公开文件为永久 URL）、`business.sampleItems`（示例业务表，接入 danna/myhospital 时在 `AccountService.exportAccount` 的 business 段追加各自业务数据） |
+| GET | `/api/v1/users/me/export` | 导出当前账号的全部平台数据（`Content-Disposition: attachment; filename="account-export.json"`）：`user`（资料与头像 URL）、`identities`（Apple 身份与邮箱）、`memberships`（含非 active 记录）、`tenants`（仅当前用户为 active 成员且租户 active）：每个租户的 `role`、`usage`（套餐限额 + 存储 / 本月 AI 用量）、`files`（active 文件元数据 + `downloadUrl`；私有文件为 10 分钟签名 URL、公开文件为永久 URL）、`business`（按贡献者 key 聚合的业务数据；脚手架内置 `sampleItems`，业务模块通过 `AccountExportRegistry.register({ key, exportTenant })` 注册自己的导出器，无需改 `AccountService`） |
 | DELETE | `/api/v1/users/me` | 204；可选 body `{ authorizationCode? }`。按租户逐个加锁处理：个人租户（调用者是唯一 active 成员且为 owner）直接删除租户及其级联数据，并把 active 文件对象通过 outbox `file.deleted` 异步删除；共享租户若还有其他 active owner，或调用者只是 admin/member，则仅移除成员关系并写审计 `member.account_deleted`；若调用者是共享租户最后一个 active owner 但仍有其他 active 成员 → **409** `{ code: 'TENANT_TRANSFER_REQUIRED', resource: '<tenantId>' }` 且事务回滚（需先在成员管理里把他人升为 owner）。提交后撤销该用户全部 refresh token（`revokeAll`），头像通过 outbox `user.objects.deleted` 异步删除，最后硬删用户（Apple 身份、membership 级联，文件 `uploaded_by` / 业务数据 `created_by` 置空） |
 
 - **Sign in with Apple 撤回（可选）**：配置 `APPLE_TEAM_ID`、`APPLE_KEY_ID`、`APPLE_PRIVATE_KEY`（PKCS#8 PEM，可带 `\n` 转义，三项必须同时配置且需 `APPLE_CLIENT_IDS`）后，`DELETE /users/me` 若携带 iOS 登录时拿到的 `authorizationCode`，后端会用 ES256 `client_secret` 向 Apple 换取 refresh token 并调用 `/auth/revoke` 撤回授权；未配置或 Apple 调用失败只记日志，不阻塞账号删除。
@@ -263,11 +279,13 @@ iOS 端接入步骤（StoreKit 2）：
 - 权益与配额：套餐 + 配额覆写 + 用量账本三张表；`EntitlementService.assertAllowed` 统一抛 `403 QUOTA_EXCEEDED`；降级不删数据、可读可删不可新增。
 - Apple 内购订阅（IAP）：StoreKit 2 JWS 本地证书链验签 + 根证书钉扎，`appAccountToken` 绑定租户、防跨租户抢绑；同步 / 恢复 / ASSN V2 通知 / 每小时对账共用一套状态机与套餐重算逻辑；`planSource` 保护管理员手动套餐不被 Apple 过期覆盖；退款/过期降级保留业务数据。
 - 空间服务（P2）：租户文件按 `purpose` 分类、软删释放配额、私有文件签名 URL / 公开文件 DB 校验、上传超配额 413、outbox 异步删对象、每日重算修复。
+- 个人租户与通用同步：`POST /tenants/personal` 幂等开通个人租户（`kind = personal`）；`SyncModule` 提供增量拉取、删除墓碑、客户端 UUID、幂等推送、`baseVersion` 冲突检测与资源处理器注册；`sample_item` 作为接入示例同时覆盖 REST 写与同步推送。
+- 可扩展账号导出：业务模块通过 `AccountExportRegistry` 注册导出贡献者，导出结果的 `business` 自动聚合，不需要修改 `AccountService`。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额在调用前判定；每次调用写事件 + 原子累加 feature/租户合计两类计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 侧栏分区导航（`?tab=` 可刷新/回退）→「运营概览」（平台健康、租户/用户/活跃文件/Outbox 死信真实指标与快捷入口）→「租户与用户」（租户列表 + 独立详情卡片：成员、用量进度条、改套餐、配额覆写、启停；用户列表 + 详情卡片）→「AI 网关」（供应商、密钥轮换、测试、功能路由）→「文件存储」（容量摘要、跨租户文件筛选）→「审计与事件」（审计日志 + Outbox 概况）；管理能力通过 Bearer token 传递，不依赖 cookie。
 - 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销、可选 Apple 授权撤回；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai / account，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例、账号注销个人租户/共享租户 409/outbox 清理/导出用例）。
+- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai / account，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例、账号注销个人租户/共享租户 409/outbox 清理/导出用例、个人租户并发幂等/同步游标分页/幂等推送/版本冲突/墓碑/批次回滚用例）。
 
 ## 常用脚本（根目录）
 

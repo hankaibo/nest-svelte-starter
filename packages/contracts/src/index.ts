@@ -10,3 +10,4 @@ export * from "./ai.js";
 export * from "./entitlements.js";
 export * from "./account.js";
 export * from "./billing.js";
+export * from "./sync.js";

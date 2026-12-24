@@ -5,7 +5,8 @@ import type { DrizzleDb } from '@core/database/database.js';
 import type { SampleItemRow } from '@core/database/schema/index.js';
 import type { Membership } from '@modules/tenants/membership.js';
 import type { SampleRepository } from './sample.repository.js';
-import { SAMPLE_CREATED_TOPIC, SampleService } from './sample.service.js';
+import { SAMPLE_CREATED_TOPIC, SAMPLE_SYNC_RESOURCE, SampleService } from './sample.service.js';
+import type { SyncRecorder } from '@modules/sync/sync.recorder.js';
 
 const TENANT_A = '22222222-2222-4222-8222-222222222222';
 const TENANT_B = '33333333-3333-4333-8333-333333333333';
@@ -40,17 +41,19 @@ const setup = () => {
     remove: vi.fn().mockResolvedValue(row),
   };
   const outbox = { add: vi.fn().mockResolvedValue(undefined) };
+  const sync = { record: vi.fn().mockResolvedValue({ version: 1, seq: 1n }) };
   const service = new SampleService(
     db as unknown as DrizzleDb,
     repository as unknown as SampleRepository,
     outbox as unknown as Outbox<unknown>,
+    sync as unknown as SyncRecorder,
   );
-  return { db, tx, repository, outbox, service };
+  return { db, tx, repository, outbox, sync, service };
 };
 
 describe('SampleService', () => {
   it('creates an item and enqueues sample.created in the same transaction', async () => {
-    const { db, tx, repository, outbox, service } = setup();
+    const { db, tx, repository, outbox, sync, service } = setup();
     const result = await service.create(user(), { title: 'First item', content: 'Hello' });
     expect(db.transaction).toHaveBeenCalledTimes(1);
     expect(repository.create).toHaveBeenCalledWith(TENANT_A, USER_ID, { title: 'First item', content: 'Hello' }, tx);
@@ -58,6 +61,22 @@ describe('SampleService', () => {
       topic: SAMPLE_CREATED_TOPIC,
       key: row.id,
       payload: { sampleItemId: row.id, tenantId: TENANT_A, createdBy: USER_ID, title: row.title },
+    });
+    expect(sync.record).toHaveBeenCalledWith(tx, {
+      tenantId: TENANT_A,
+      resource: SAMPLE_SYNC_RESOURCE,
+      recordId: row.id,
+      operation: 'upsert',
+      payload: {
+        id: row.id,
+        tenantId: TENANT_A,
+        createdBy: USER_ID,
+        title: row.title,
+        content: 'Hello',
+        createdAt: row.createdAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
+      },
+      changedBy: USER_ID,
     });
     expect(result).toEqual({
       id: row.id,
@@ -71,15 +90,33 @@ describe('SampleService', () => {
   });
 
   it('scopes list, read, update and delete to the current tenant', async () => {
-    const { repository, service } = setup();
+    const { tx, repository, sync, service } = setup();
     await service.findAll(user(), { page: 1, limit: 20 });
     expect(repository.findAll).toHaveBeenCalledWith(TENANT_A, { page: 1, limit: 20 });
     await service.findOne(user(), ITEM_ID);
     expect(repository.findOne).toHaveBeenCalledWith(TENANT_A, ITEM_ID);
     await service.update(user(), ITEM_ID, { title: 'Updated' });
-    expect(repository.update).toHaveBeenCalledWith(TENANT_A, ITEM_ID, { title: 'Updated' });
+    expect(repository.update).toHaveBeenCalledWith(TENANT_A, ITEM_ID, { title: 'Updated' }, tx);
+    expect(sync.record).toHaveBeenLastCalledWith(
+      tx,
+      expect.objectContaining({
+        tenantId: TENANT_A,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: ITEM_ID,
+        operation: 'upsert',
+        changedBy: USER_ID,
+      }),
+    );
     await service.remove(user(), ITEM_ID);
-    expect(repository.remove).toHaveBeenCalledWith(TENANT_A, ITEM_ID);
+    expect(repository.remove).toHaveBeenCalledWith(TENANT_A, ITEM_ID, tx);
+    expect(sync.record).toHaveBeenLastCalledWith(tx, {
+      tenantId: TENANT_A,
+      resource: SAMPLE_SYNC_RESOURCE,
+      recordId: ITEM_ID,
+      operation: 'delete',
+      payload: null,
+      changedBy: USER_ID,
+    });
   });
 
   it('maps cross-tenant misses to 404', async () => {

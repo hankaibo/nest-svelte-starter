@@ -6,6 +6,8 @@ export const tenants = pgTable('tenants', {
   id: uuid('id').defaultRandom().primaryKey(),
   name: varchar('name', { length: 120 }).notNull(),
   slug: varchar('slug', { length: 80 }).notNull().unique(),
+  /** `personal`: single-user tenant auto-provisioned per user; `team`: shared tenant. */
+  kind: varchar('kind', { length: 20 }).notNull().default('team'),
   status: varchar('status', { length: 20 }).notNull().default('active'),
   plan: varchar('plan', { length: 40 })
     .notNull()

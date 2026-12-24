@@ -11,9 +11,11 @@ import type { DrizzleDb } from '@core/database/database.js';
 import type { SampleItemRow } from '@core/database/schema/index.js';
 import type { Membership } from '@modules/tenants/membership.js';
 import { requireTenantId } from '@modules/tenants/tenant-context.js';
+import { SyncRecorder } from '@modules/sync/sync.recorder.js';
 import { SampleRepository, type SampleExecutor } from './sample.repository.js';
 
 export const SAMPLE_CREATED_TOPIC = 'sample.created';
+export const SAMPLE_SYNC_RESOURCE = 'sample_item';
 
 export interface SampleCreatedPayload {
   sampleItemId: string;
@@ -38,6 +40,7 @@ export class SampleService {
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     private readonly repository: SampleRepository,
     private readonly outbox: Outbox<SampleExecutor>,
+    private readonly sync: SyncRecorder,
   ) {}
 
   async create(membership: Membership | null | undefined, dto: CreateSampleItemInput): Promise<SampleItem> {
@@ -54,6 +57,14 @@ export class SampleService {
           createdBy: created.createdBy ?? userId,
           title: created.title,
         } satisfies SampleCreatedPayload,
+      });
+      await this.sync.record(tx, {
+        tenantId,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: created.id,
+        operation: 'upsert',
+        payload: toSampleItem(created),
+        changedBy: userId,
       });
       return created;
     });
@@ -79,13 +90,41 @@ export class SampleService {
     id: string,
     patch: UpdateSampleItemInput,
   ): Promise<SampleItem> {
-    const row = await this.repository.update(requireTenantId(membership), id, patch);
+    const tenantId = requireTenantId(membership);
+    const userId = membership!.userId;
+    const row = await this.db.transaction(async (tx) => {
+      const updated = await this.repository.update(tenantId, id, patch, tx);
+      if (!updated) return null;
+      await this.sync.record(tx, {
+        tenantId,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: updated.id,
+        operation: 'upsert',
+        payload: toSampleItem(updated),
+        changedBy: userId,
+      });
+      return updated;
+    });
     if (!row) throw new NotFoundException('Sample item not found');
     return toSampleItem(row);
   }
 
   async remove(membership: Membership | null | undefined, id: string): Promise<void> {
-    const row = await this.repository.remove(requireTenantId(membership), id);
+    const tenantId = requireTenantId(membership);
+    const userId = membership!.userId;
+    const row = await this.db.transaction(async (tx) => {
+      const deleted = await this.repository.remove(tenantId, id, tx);
+      if (!deleted) return null;
+      await this.sync.record(tx, {
+        tenantId,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: deleted.id,
+        operation: 'delete',
+        payload: null,
+        changedBy: userId,
+      });
+      return deleted;
+    });
     if (!row) throw new NotFoundException('Sample item not found');
   }
 }

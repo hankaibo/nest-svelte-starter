@@ -26,6 +26,7 @@ import { EntitlementsModule } from '@modules/entitlements/entitlements.module.js
 import { FilesModule } from '@modules/files/files.module.js';
 import { PlatformAdminModule } from '@modules/platform-admin/platform-admin.module.js';
 import { SampleModule } from '@modules/sample/sample.module.js';
+import { SyncModule } from '@modules/sync/sync.module.js';
 import { TenantAuthModule } from '@modules/tenant-auth/tenant-auth.module.js';
 import { TenantsModule } from '@modules/tenants/tenants.module.js';
 
@@ -101,6 +102,7 @@ import { TenantsModule } from '@modules/tenants/tenants.module.js';
     TenantAuthModule,
     TenantsModule,
     AuditModule,
+    SyncModule,
     SampleModule,
     AdminManagementModule,
     AdminInsightsModule,

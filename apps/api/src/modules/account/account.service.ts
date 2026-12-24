@@ -11,7 +11,7 @@ import type {
 } from '@starter/contracts';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
-import type { FileRow, SampleItemRow } from '@core/database/schema/index.js';
+import type { FileRow } from '@core/database/schema/index.js';
 import { audit } from '@modules/audit/audit.js';
 import { EntitlementService } from '@modules/entitlements/entitlement.service.js';
 import {
@@ -20,6 +20,7 @@ import {
   type FileDeletedPayload,
   type FileUploadExpiredPayload,
 } from '@modules/files/files.service.js';
+import { AccountExportRegistry } from './account-export.registry.js';
 import { AccountRepository } from './account.repository.js';
 import { AppleTokenRevoker } from './apple-token.revoker.js';
 
@@ -47,6 +48,7 @@ export class AccountService {
     private readonly storage: Storage,
     private readonly outbox: Outbox<DbExecutor>,
     private readonly appleTokenRevoker: AppleTokenRevoker,
+    private readonly exportRegistry: AccountExportRegistry,
   ) {}
 
   /**
@@ -65,9 +67,8 @@ export class AccountService {
       (row) => row.membership.status === 'active' && row.tenant.status === 'active',
     );
     const tenantIds = activeRows.map((row) => row.tenant.id);
-    const [files, sampleItems, usageList] = await Promise.all([
+    const [files, usageList] = await Promise.all([
       this.repository.listActiveFilesForTenants(tenantIds),
-      this.repository.listSampleItemsForTenants(tenantIds),
       Promise.all(tenantIds.map((tenantId) => this.entitlementService.getUsage(tenantId))),
     ]);
     const disk = this.storage.disk();
@@ -80,13 +81,6 @@ export class AccountService {
       list.push(file);
       filesByTenant.set(file.tenantId, list);
     }
-    const sampleItemsByTenant = new Map<string, SampleItemRow[]>();
-    for (const item of sampleItems) {
-      const list = sampleItemsByTenant.get(item.tenantId) ?? [];
-      list.push(item);
-      sampleItemsByTenant.set(item.tenantId, list);
-    }
-
     const tenants: AccountExportTenant[] = [];
     for (const [index, row] of activeRows.entries()) {
       const tenantFiles: AccountExportFile[] = [];
@@ -126,15 +120,15 @@ export class AccountService {
         role: asRole(row.membership.role),
         usage: usageList[index]!,
         files: tenantFiles,
-        business: {
-          sampleItems: (sampleItemsByTenant.get(row.tenant.id) ?? []).map((item) => ({
-            id: item.id,
-            title: item.title,
-            content: item.content ?? null,
-            createdAt: item.createdAt.toISOString(),
-            updatedAt: item.updatedAt.toISOString(),
-          })),
-        },
+        business: await this.exportRegistry.exportTenant({
+          userId,
+          tenantId: row.tenant.id,
+          tenantName: row.tenant.name,
+          tenantSlug: row.tenant.slug,
+          tenantKind: row.tenant.kind === 'personal' ? 'personal' : 'team',
+          plan: row.tenant.plan,
+          role: asRole(row.membership.role),
+        }),
       });
     }
 

@@ -12,12 +12,13 @@ import type { DrizzleDb } from '@core/database/database.js';
 import type { TenantRow } from '@core/database/schema/index.js';
 import { audit } from '@modules/audit/audit.js';
 import type { Membership } from './membership.js';
-import { TenantsRepository, asPlanSource, asTenantRole, toTenantMember } from './tenants.repository.js';
+import { TenantsRepository, asPlanSource, asTenantKind, asTenantRole, toTenantMember } from './tenants.repository.js';
 
 export const toTenant = (row: TenantRow): Tenant => ({
   id: row.id,
   name: row.name,
   slug: row.slug,
+  kind: asTenantKind(row.kind),
   status: row.status === 'disabled' ? 'disabled' : 'active',
   plan: row.plan,
   planSource: asPlanSource(row.planSource),
@@ -47,7 +48,11 @@ export class TenantsService {
   /** Creates the tenant, its first owner membership and the `tenant.created` audit row atomically. */
   async create(userId: string, dto: CreateTenantInput): Promise<MyTenant> {
     const tenant = await this.db.transaction(async (tx) => {
-      const created = await this.repository.insertTenant(tx, { name: dto.name, slug: slugFor(dto.name) });
+      const created = await this.repository.insertTenant(tx, {
+        name: dto.name,
+        slug: slugFor(dto.name),
+        kind: 'team',
+      });
       await this.repository.insertMembership(tx, { tenantId: created.id, userId, role: 'owner' });
       await audit(tx, {
         tenantId: created.id,
@@ -61,9 +66,45 @@ export class TenantsService {
       id: tenant.id,
       name: tenant.name,
       slug: tenant.slug,
+      kind: 'team',
       role: 'owner',
       joinedAt: tenant.createdAt.toISOString(),
     };
+  }
+
+  /**
+   * Returns the caller's personal tenant, creating it atomically on first call.
+   * Idempotent and safe under concurrent calls (serialized by locking the user row).
+   */
+  async ensurePersonal(userId: string): Promise<MyTenant> {
+    return this.db.transaction(async (tx) => {
+      const user = await this.repository.lockUser(tx, userId);
+      if (!user) throw new NotFoundException('User not found');
+      const existing = await this.repository.findPersonalTenant(tx, userId);
+      if (existing) return existing;
+      const displayName = user.displayName?.trim();
+      const name = (displayName ? `${displayName} 的空间` : '我的空间').slice(0, 100);
+      const created = await this.repository.insertTenant(tx, {
+        name,
+        slug: slugFor(name),
+        kind: 'personal',
+      });
+      await this.repository.insertMembership(tx, { tenantId: created.id, userId, role: 'owner' });
+      await audit(tx, {
+        tenantId: created.id,
+        actorId: userId,
+        action: 'tenant.created',
+        data: { name: created.name, kind: 'personal' },
+      });
+      return {
+        id: created.id,
+        name: created.name,
+        slug: created.slug,
+        kind: 'personal',
+        role: 'owner',
+        joinedAt: created.createdAt.toISOString(),
+      };
+    });
   }
 
   listMine(userId: string): Promise<MyTenant[]> {
