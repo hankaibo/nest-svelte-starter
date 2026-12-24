@@ -39,7 +39,9 @@ export const authUserSchema = z.object({
   displayName: z.string().nullable(),
   emailVerified: z.boolean(),
   roles: z.array(z.string()),
-  createdAt: z.string().datetime()
+  createdAt: z.string().datetime(),
+  avatarKey: z.string().nullable(),
+  avatarUrl: z.string().nullable()
 });
 
 export const sessionSchema = z.object({

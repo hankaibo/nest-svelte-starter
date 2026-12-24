@@ -86,10 +86,17 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
   if (value.NODE_ENV === 'production' && !value.WEB_ORIGINS?.trim()) {
     throw new Error('WEB_ORIGINS is required in production');
   }
+  if (value.NODE_ENV === 'production' && value.STORAGE_DRIVER === 'local' && !value.STORAGE_PUBLIC_BASE_URL?.trim()) {
+    throw new Error('STORAGE_PUBLIC_BASE_URL is required in production when STORAGE_DRIVER=local');
+  }
   if (value.STORAGE_DRIVER === 'oss') {
-    const missing = ['OSS_REGION', 'OSS_BUCKET', 'OSS_ACCESS_KEY_ID', 'OSS_ACCESS_KEY_SECRET'].filter(
-      (key) => !value[key as keyof typeof value],
-    );
+    const missing = [
+      'OSS_REGION',
+      'OSS_BUCKET',
+      'OSS_ACCESS_KEY_ID',
+      'OSS_ACCESS_KEY_SECRET',
+      'OSS_CDN_BASE_URL',
+    ].filter((key) => !value[key as keyof typeof value]);
     if (missing.length > 0) {
       throw new Error(`Missing OSS config: ${missing.join(', ')}`);
     }
@@ -165,7 +172,9 @@ export function loadAppConfig() {
     storage: {
       driver: env.STORAGE_DRIVER,
       localDir: env.STORAGE_LOCAL_DIR,
-      publicBaseUrl: env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') || null,
+      publicBaseUrl:
+        env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') ||
+        `http://localhost:${port}/${env.API_PREFIX}/v1/files`,
       oss: {
         region: env.OSS_REGION ?? null,
         bucket: env.OSS_BUCKET ?? null,

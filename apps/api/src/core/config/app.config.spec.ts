@@ -122,4 +122,63 @@ describe('production mail', () => {
       }),
     ).toThrow(/WEB_ORIGINS/);
   });
+
+  it('requires STORAGE_PUBLIC_BASE_URL for local storage in production', () => {
+    expect(() =>
+      validateEnv({
+        ...baseEnv(),
+        NODE_ENV: 'production',
+        AUTH_JWT_SECRET: 'q'.repeat(48),
+        MAIL_SMTP_URL: 'smtp://mail.example.com',
+        WEB_ORIGINS: 'https://admin.example.com',
+        STORAGE_DRIVER: 'local',
+      }),
+    ).toThrow(/STORAGE_PUBLIC_BASE_URL/);
+  });
+
+  it('requires OSS_CDN_BASE_URL for oss storage in production', () => {
+    expect(() =>
+      validateEnv({
+        ...baseEnv(),
+        NODE_ENV: 'production',
+        AUTH_JWT_SECRET: 'q'.repeat(48),
+        MAIL_SMTP_URL: 'smtp://mail.example.com',
+        WEB_ORIGINS: 'https://admin.example.com',
+        STORAGE_DRIVER: 'oss',
+        OSS_REGION: 'cn-hangzhou',
+        OSS_BUCKET: 'my-bucket',
+        OSS_ACCESS_KEY_ID: 'key',
+        OSS_ACCESS_KEY_SECRET: 'secret',
+      }),
+    ).toThrow(/OSS_CDN_BASE_URL/);
+  });
+});
+
+describe('storage public URL', () => {
+  it('defaults to the local API files route in development', () => {
+    const previous = { ...process.env };
+    Object.assign(process.env, baseEnv());
+    delete process.env.STORAGE_PUBLIC_BASE_URL;
+    delete process.env.API_PORT;
+    delete process.env.PORT;
+    try {
+      expect(loadAppConfig().storage.publicBaseUrl).toBe('http://localhost:4100/api/v1/files');
+    } finally {
+      process.env = previous;
+    }
+  });
+
+  it('trims a trailing slash from STORAGE_PUBLIC_BASE_URL', () => {
+    const previous = { ...process.env };
+    Object.assign(process.env, baseEnv(), {
+      STORAGE_PUBLIC_BASE_URL: 'https://api-xxx.mypandora.cn/api/v1/files/',
+    });
+    try {
+      expect(loadAppConfig().storage.publicBaseUrl).toBe(
+        'https://api-xxx.mypandora.cn/api/v1/files',
+      );
+    } finally {
+      process.env = previous;
+    }
+  });
 });
