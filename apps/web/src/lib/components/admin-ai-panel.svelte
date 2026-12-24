@@ -10,6 +10,8 @@
 	import { adminApi } from '#lib/api/admin.js';
 	import { errorMessage } from '#lib/api/client.js';
 	import type { AiFeature, AiProvider } from '#lib/api/types.js';
+	import AdminErrorState from '#lib/components/admin-error-state.svelte';
+	import AdminPanelHeader from '#lib/components/admin-panel-header.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -307,20 +309,24 @@
 	{/if}
 {/snippet}
 
-<Card.Root class="mt-6 w-full">
+<Card.Root class="w-full">
 	<Card.Header>
-		<Card.Title>AI 能力与模型配置</Card.Title>
-		<Card.Description>
-			API Key
-			只写不读，仅展示末四位；供应商与功能挂在平台级，租户调用时按订阅配额计量。模型、密钥、Base URL
-			变更或新增功能后需重启 API 生效，启用状态 / 超时 / 最大输出即时生效。
-		</Card.Description>
+		<AdminPanelHeader
+			title="AI 能力与模型配置"
+			description="API Key 只写不读，仅展示末四位；供应商与功能挂在平台级，租户调用时按订阅配额计量。模型、密钥、Base URL 变更或新增功能后需重启 API 生效，启用状态 / 超时 / 最大输出即时生效。"
+		>
+			{#snippet badge()}
+				{#if !loading && !loadError}
+					<Badge variant="secondary">{providers.length} 个供应商 · {features.length} 个功能</Badge>
+				{/if}
+			{/snippet}
+		</AdminPanelHeader>
 	</Card.Header>
 	<Card.Content class="flex flex-col gap-6">
 		{#if loading}
 			<Skeleton class="h-40 w-full" />
 		{:else if loadError}
-			<p class="text-sm text-destructive">{loadError}</p>
+			<AdminErrorState message={loadError} onRetry={() => void loadAi()} />
 		{:else}
 			<section class="flex flex-col gap-3">
 				<div class="flex items-center justify-between gap-2">

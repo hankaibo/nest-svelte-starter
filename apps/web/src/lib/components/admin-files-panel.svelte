@@ -6,14 +6,17 @@
 	import { shortId } from '#lib/admin-insights.js';
 	import { formatBytes, formatCount } from '#lib/entitlements.js';
 	import { formatDate } from '#lib/redirect.js';
+	import AdminEmptyState from '#lib/components/admin-empty-state.svelte';
+	import AdminErrorState from '#lib/components/admin-error-state.svelte';
+	import AdminPagination from '#lib/components/admin-pagination.svelte';
+	import AdminPanelHeader from '#lib/components/admin-panel-header.svelte';
+	import AdminSearchForm from '#lib/components/admin-search-form.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import SearchIcon from '@lucide/svelte/icons/search';
-	import XIcon from '@lucide/svelte/icons/x';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 
 	const PAGE_SIZE = 20;
 
@@ -23,6 +26,7 @@
 	let pageNumber = $state(1);
 	let hasNextPage = $state(false);
 	let loading = $state(true);
+	let refreshing = $state(false);
 	let loadError = $state('');
 
 	let searchInput = $state('');
@@ -30,8 +34,11 @@
 	let statusFilter = $state<'' | 'active' | 'deleted'>('');
 	let visibilityFilter = $state<'' | 'private' | 'public'>('');
 
-	async function loadFiles() {
-		loading = true;
+	const hasActiveFilter = $derived(Boolean(activeSearch || statusFilter || visibilityFilter));
+
+	async function loadFiles(options: { silent?: boolean } = {}) {
+		if (options.silent) refreshing = true;
+		else loading = true;
 		loadError = '';
 		try {
 			const data = await adminApi.listAdminFiles({
@@ -46,15 +53,15 @@
 			hasNextPage = data.hasNextPage;
 			summary = data.summary;
 		} catch (error) {
-			files = [];
+			if (!options.silent) files = [];
 			loadError = errorMessage(error);
 		} finally {
 			loading = false;
+			refreshing = false;
 		}
 	}
 
-	function applyFilters(event: SubmitEvent) {
-		event.preventDefault();
+	function applyFilters() {
 		pageNumber = 1;
 		activeSearch = searchInput.trim();
 		void loadFiles();
@@ -80,103 +87,113 @@
 </script>
 
 <Card.Root>
-	<Card.Header class="gap-4">
-		<div class="flex flex-wrap items-start justify-between gap-3">
-			<div>
-				<Card.Title class="text-xl">文件存储概览</Card.Title>
-				<Card.Description>跨租户查看文件元数据与容量占用（不展示私有文件内容）。</Card.Description>
-			</div>
-			{#if summary && !loading && !loadError}
-				<Badge variant="secondary">{formatCount(summary.activeCount)} 个活跃文件</Badge>
+	<Card.Header>
+		<AdminPanelHeader
+			title="文件存储概览"
+			description="跨租户查看文件元数据与容量占用（不展示私有文件内容）。"
+		>
+			{#snippet badge()}
+				{#if summary && !loading && !loadError}
+					<Badge variant="secondary">{formatCount(summary.activeCount)} 个活跃文件</Badge>
+				{/if}
+			{/snippet}
+
+			{#if summary}
+				<div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+					<div class="rounded-lg border px-3 py-2">
+						<p class="text-xs text-muted-foreground">活跃文件</p>
+						<p class="mt-1 text-lg font-semibold tabular-nums">
+							{formatCount(summary.activeCount)}
+						</p>
+					</div>
+					<div class="rounded-lg border px-3 py-2">
+						<p class="text-xs text-muted-foreground">活跃存储占用</p>
+						<p class="mt-1 text-lg font-semibold tabular-nums">
+							{formatBytes(summary.activeBytes)}
+						</p>
+					</div>
+					<div class="rounded-lg border px-3 py-2">
+						<p class="text-xs text-muted-foreground">已删除（软删）</p>
+						<p class="mt-1 text-lg font-semibold tabular-nums">
+							{formatCount(summary.deletedCount)}
+						</p>
+					</div>
+					<div class="rounded-lg border px-3 py-2">
+						<p class="text-xs text-muted-foreground">涉及租户</p>
+						<p class="mt-1 text-lg font-semibold tabular-nums">
+							{formatCount(summary.tenantsWithActiveFiles)}
+						</p>
+					</div>
+				</div>
 			{/if}
-		</div>
 
-		{#if summary}
-			<div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-				<div class="rounded-lg border px-3 py-2">
-					<p class="text-xs text-muted-foreground">活跃文件</p>
-					<p class="mt-1 text-lg font-semibold">{formatCount(summary.activeCount)}</p>
-				</div>
-				<div class="rounded-lg border px-3 py-2">
-					<p class="text-xs text-muted-foreground">活跃存储占用</p>
-					<p class="mt-1 text-lg font-semibold">{formatBytes(summary.activeBytes)}</p>
-				</div>
-				<div class="rounded-lg border px-3 py-2">
-					<p class="text-xs text-muted-foreground">已删除（软删）</p>
-					<p class="mt-1 text-lg font-semibold">{formatCount(summary.deletedCount)}</p>
-				</div>
-				<div class="rounded-lg border px-3 py-2">
-					<p class="text-xs text-muted-foreground">涉及租户</p>
-					<p class="mt-1 text-lg font-semibold">{formatCount(summary.tenantsWithActiveFiles)}</p>
-				</div>
-			</div>
-		{/if}
-
-		<form class="flex flex-wrap gap-2" onsubmit={applyFilters}>
-			<div class="relative min-w-48 flex-1">
-				<SearchIcon
-					class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-				/>
-				<Input
-					bind:value={searchInput}
-					placeholder="按租户名、slug、用途或上传者搜索…"
-					class="pl-8"
-					aria-label="搜索文件"
-				/>
-			</div>
-			<select
-				class="h-8 rounded-md border bg-background px-2 text-xs"
-				aria-label="文件状态"
-				bind:value={statusFilter}
-				onchange={changeSelect}
+			<AdminSearchForm
+				bind:value={searchInput}
+				placeholder="按租户名、slug、用途或上传者搜索…"
+				ariaLabel="搜索文件"
+				{hasActiveFilter}
+				onSubmit={applyFilters}
+				onClear={resetFilters}
 			>
-				<option value="">全部状态</option>
-				<option value="active">active</option>
-				<option value="deleted">deleted</option>
-			</select>
-			<select
-				class="h-8 rounded-md border bg-background px-2 text-xs"
-				aria-label="可见性"
-				bind:value={visibilityFilter}
-				onchange={changeSelect}
-			>
-				<option value="">全部可见性</option>
-				<option value="private">private</option>
-				<option value="public">public</option>
-			</select>
-			<Button type="submit" variant="outline">搜索</Button>
-			{#if activeSearch || statusFilter || visibilityFilter}
-				<Button type="button" variant="ghost" size="sm" onclick={resetFilters}>
-					<XIcon class="size-3.5" /> 重置
+				<select
+					class="h-8 rounded-md border bg-background px-2 text-xs"
+					aria-label="文件状态"
+					bind:value={statusFilter}
+					onchange={changeSelect}
+				>
+					<option value="">全部状态</option>
+					<option value="active">active</option>
+					<option value="deleted">deleted</option>
+				</select>
+				<select
+					class="h-8 rounded-md border bg-background px-2 text-xs"
+					aria-label="可见性"
+					bind:value={visibilityFilter}
+					onchange={changeSelect}
+				>
+					<option value="">全部可见性</option>
+					<option value="private">private</option>
+					<option value="public">public</option>
+				</select>
+				<Button
+					type="button"
+					variant="outline"
+					size="sm"
+					disabled={loading || refreshing}
+					onclick={() => void loadFiles({ silent: true })}
+				>
+					{#if refreshing}
+						<Spinner class="size-3.5" />
+					{:else}
+						<RefreshCwIcon class="size-3.5" />
+					{/if}
+					刷新
 				</Button>
-			{/if}
-		</form>
+			</AdminSearchForm>
+		</AdminPanelHeader>
 	</Card.Header>
 
-	<Card.Content class="flex flex-col gap-3">
+	<Card.Content class="flex flex-col gap-4">
 		{#if loading}
 			{#each Array.from({ length: 4 }, (_, i) => i) as i (i)}
-				<Skeleton class="h-14 w-full" />
+				<Skeleton class="h-12 w-full" />
 			{/each}
-		{:else if loadError}
-			<div class="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-6 text-sm">
-				<p class="font-medium text-destructive">加载失败</p>
-				<p class="mt-1 text-muted-foreground">{loadError}</p>
-				<Button variant="outline" size="sm" class="mt-3" onclick={loadFiles}>重试</Button>
-			</div>
+		{:else if loadError && files.length === 0}
+			<AdminErrorState message={loadError} onRetry={() => loadFiles()} />
 		{:else if files.length === 0}
-			<div
-				class="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground"
-			>
-				{activeSearch || statusFilter || visibilityFilter
-					? '没有匹配的文件。'
-					: '暂无租户上传文件。'}
-			</div>
+			<AdminEmptyState message={hasActiveFilter ? '没有匹配的文件。' : '暂无租户上传文件。'} />
 		{:else}
+			{#if loadError}
+				<p
+					class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+				>
+					刷新失败：{loadError}（展示的是上次结果）
+				</p>
+			{/if}
 			<div class="overflow-x-auto">
 				<table class="w-full min-w-[820px] text-sm">
 					<thead>
-						<tr class="border-b text-left text-muted-foreground">
+						<tr class="border-b text-left text-xs text-muted-foreground">
 							<th class="px-2 py-2 font-medium">文件</th>
 							<th class="px-2 py-2 font-medium">租户</th>
 							<th class="px-2 py-2 font-medium">用途</th>
@@ -189,7 +206,7 @@
 					</thead>
 					<tbody>
 						{#each files as file (file.id)}
-							<tr class="border-b last:border-0">
+							<tr class="border-b transition-colors last:border-0 hover:bg-muted/30">
 								<td class="px-2 py-3">
 									<div class="font-mono text-xs">{shortId(file.id)}</div>
 									<div class="text-xs text-muted-foreground">{file.contentType}</div>
@@ -203,7 +220,9 @@
 								<td class="px-2 py-3">
 									<Badge variant="outline">{file.purpose}</Badge>
 								</td>
-								<td class="px-2 py-3 whitespace-nowrap">{formatBytes(file.sizeBytes)}</td>
+								<td class="px-2 py-3 whitespace-nowrap tabular-nums">
+									{formatBytes(file.sizeBytes)}
+								</td>
 								<td class="px-2 py-3">
 									<Badge variant={file.visibility === 'public' ? 'secondary' : 'outline'}>
 										{file.visibility}
@@ -238,33 +257,22 @@
 		{/if}
 	</Card.Content>
 
-	{#if !loading && !loadError && (pageNumber > 1 || hasNextPage)}
-		<Card.Footer class="justify-between border-t">
-			<p class="text-sm text-muted-foreground">第 {pageNumber} 页 · 共 {total} 条</p>
-			<div class="flex gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={pageNumber <= 1}
-					onclick={() => {
-						pageNumber -= 1;
-						void loadFiles();
-					}}
-				>
-					上一页
-				</Button>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={!hasNextPage}
-					onclick={() => {
-						pageNumber += 1;
-						void loadFiles();
-					}}
-				>
-					下一页
-				</Button>
-			</div>
+	{#if !loading && !loadError}
+		<Card.Footer class="pt-0">
+			<AdminPagination
+				page={pageNumber}
+				{total}
+				{hasNextPage}
+				disabled={refreshing}
+				onPrev={() => {
+					pageNumber -= 1;
+					void loadFiles();
+				}}
+				onNext={() => {
+					pageNumber += 1;
+					void loadFiles();
+				}}
+			/>
 		</Card.Footer>
 	{/if}
 </Card.Root>

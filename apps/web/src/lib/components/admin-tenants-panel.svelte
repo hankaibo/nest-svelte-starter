@@ -22,16 +22,23 @@
 		formatLimit,
 		type OverrideDrafts
 	} from '#lib/entitlements.js';
+	import { shortId } from '#lib/admin-insights.js';
 	import { formatDate } from '#lib/redirect.js';
+	import AdminEmptyState from '#lib/components/admin-empty-state.svelte';
+	import AdminErrorState from '#lib/components/admin-error-state.svelte';
+	import AdminPagination from '#lib/components/admin-pagination.svelte';
+	import AdminPanelHeader from '#lib/components/admin-panel-header.svelte';
+	import AdminSearchForm from '#lib/components/admin-search-form.svelte';
+	import AdminUsageBar from '#lib/components/admin-usage-bar.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import SearchIcon from '@lucide/svelte/icons/search';
 	import CircleCheckIcon from '@lucide/svelte/icons/circle-check';
 	import CircleXIcon from '@lucide/svelte/icons/circle-x';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import XIcon from '@lucide/svelte/icons/x';
 
 	const PAGE_SIZE = 20;
@@ -45,10 +52,12 @@
 
 	let searchInput = $state('');
 	let activeSearch = $state('');
+	let refreshing = $state(false);
 	let busyId = $state<string | null>(null);
 	let detail = $state<AdminTenantDetail | null>(null);
 	let detailId = $state<string | null>(null);
 	let detailLoading = $state(false);
+	let detailError = $state('');
 
 	let plans = $state<Plan[]>([]);
 	let entitlements = $state<TenantEntitlements | null>(null);
@@ -58,8 +67,11 @@
 	let savingPlan = $state(false);
 	let savingOverrides = $state(false);
 
-	async function loadTenants() {
-		loading = true;
+	const roleLabel: Record<string, string> = { owner: '所有者', admin: '管理员', member: '成员' };
+
+	async function loadTenants(options: { silent?: boolean } = {}) {
+		if (options.silent) refreshing = true;
+		else loading = true;
 		loadError = '';
 		try {
 			const data = await adminApi.listTenants({
@@ -71,15 +83,15 @@
 			total = data.total;
 			hasNextPage = data.hasNextPage;
 		} catch (error) {
-			tenants = [];
+			if (!options.silent) tenants = [];
 			loadError = errorMessage(error);
 		} finally {
 			loading = false;
+			refreshing = false;
 		}
 	}
 
-	function applySearch(event: SubmitEvent) {
-		event.preventDefault();
+	function applySearch() {
 		pageNumber = 1;
 		activeSearch = searchInput.trim();
 		void loadTenants();
@@ -106,11 +118,8 @@
 		try {
 			await adminApi.setTenantStatus(tenant.id, { status });
 			toast.success(`已${label}`);
-			await loadTenants();
-			if (detailId === tenant.id) {
-				detail = null;
-				detailId = null;
-			}
+			await loadTenants({ silent: true });
+			if (detailId === tenant.id) await refreshEntitlements(tenant.id);
 		} catch (error) {
 			toast.error(errorMessage(error));
 		} finally {
@@ -133,33 +142,54 @@
 		overrideDrafts = draftsFromOverrides(entitlementData.overrides);
 	}
 
-	async function showDetail(id: string) {
-		if (detailId === id) {
-			detail = null;
-			entitlements = null;
-			usage = null;
-			detailId = null;
-			return;
-		}
-		detailId = id;
+	async function retryDetail() {
+		if (!detailId) return;
 		detailLoading = true;
-		detail = null;
-		entitlements = null;
-		usage = null;
+		detailError = '';
 		try {
-			await loadDetail(id);
+			await loadDetail(detailId);
 		} catch (error) {
-			toast.error(errorMessage(error));
+			detailError = errorMessage(error);
 		} finally {
 			detailLoading = false;
 		}
 	}
 
+	async function showDetail(id: string) {
+		if (detailId === id) {
+			closeDetail();
+			return;
+		}
+		detailId = id;
+		detail = null;
+		entitlements = null;
+		usage = null;
+		detailError = '';
+		detailLoading = true;
+		try {
+			await loadDetail(id);
+		} catch (error) {
+			detailError = errorMessage(error);
+		} finally {
+			detailLoading = false;
+		}
+	}
+
+	function closeDetail() {
+		detail = null;
+		entitlements = null;
+		usage = null;
+		detailError = '';
+		detailId = null;
+	}
+
 	async function refreshEntitlements(id: string) {
-		const [entitlementData, usageData] = await Promise.all([
+		const [detailData, entitlementData, usageData] = await Promise.all([
+			adminApi.getTenant(id),
 			adminApi.getTenantEntitlements(id),
 			adminApi.getTenantUsage(id)
 		]);
+		detail = detailData;
 		entitlements = entitlementData;
 		usage = usageData;
 		selectedPlan = entitlementData.plan;
@@ -172,9 +202,7 @@
 		try {
 			await adminApi.setTenantPlan(tenantId, { plan: selectedPlan });
 			toast.success('套餐已更新');
-			await refreshEntitlements(tenantId);
-			await loadTenants();
-			if (detail) detail = { ...detail, plan: selectedPlan };
+			await Promise.all([refreshEntitlements(tenantId), loadTenants({ silent: true })]);
 		} catch (error) {
 			toast.error(errorMessage(error));
 		} finally {
@@ -191,12 +219,13 @@
 		}
 		savingOverrides = true;
 		try {
-			const updated = await adminApi.replaceTenantQuotaOverrides(tenantId, {
-				overrides: built.overrides
-			});
+			const [updated, usageData] = await Promise.all([
+				adminApi.replaceTenantQuotaOverrides(tenantId, { overrides: built.overrides }),
+				adminApi.getTenantUsage(tenantId)
+			]);
 			entitlements = updated;
+			usage = usageData;
 			overrideDrafts = draftsFromOverrides(updated.overrides);
-			usage = await adminApi.getTenantUsage(tenantId);
 			toast.success('配额覆写已保存');
 		} catch (error) {
 			toast.error(errorMessage(error));
@@ -215,278 +244,336 @@
 	});
 </script>
 
-<Card.Root>
-	<Card.Header class="gap-4">
-		<div class="flex flex-wrap items-start justify-between gap-3">
-			<div>
-				<Card.Title class="text-xl">租户管理</Card.Title>
-				<Card.Description>查看租户成员与用量，调整套餐、配额与启用状态。</Card.Description>
-			</div>
-			{#if !loading && !loadError}
-				<Badge variant="secondary">{total} 个租户</Badge>
-			{/if}
-		</div>
-
-		<form class="flex gap-2" onsubmit={applySearch}>
-			<div class="relative flex-1">
-				<SearchIcon
-					class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-				/>
-				<Input bind:value={searchInput} placeholder="按名称或 slug 搜索…" class="pl-8" />
-			</div>
-			<Button type="submit" variant="outline">搜索</Button>
-			{#if activeSearch}
-				<Button
-					type="button"
-					variant="ghost"
-					size="icon"
-					aria-label="清除搜索"
-					onclick={clearSearch}
-				>
-					<XIcon />
-				</Button>
-			{/if}
-		</form>
-	</Card.Header>
-
-	<Card.Content class="flex flex-col gap-3">
-		{#if loading}
-			{#each Array.from({ length: 4 }, (_, i) => i) as i (i)}
-				<Skeleton class="h-14 w-full" />
-			{/each}
-		{:else if loadError}
-			<div class="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-6 text-sm">
-				<p class="font-medium text-destructive">加载失败</p>
-				<p class="mt-1 text-muted-foreground">{loadError}</p>
-				<Button variant="outline" size="sm" class="mt-3" onclick={loadTenants}>重试</Button>
-			</div>
-		{:else if tenants.length === 0}
-			<div
-				class="rounded-lg border border-dashed px-4 py-10 text-center text-sm text-muted-foreground"
+<div class="flex flex-col gap-6">
+	<Card.Root>
+		<Card.Header>
+			<AdminPanelHeader
+				title="租户管理"
+				description="查看租户成员与用量，调整套餐、配额与启用状态。"
 			>
-				{activeSearch
-					? '没有匹配的租户。'
-					: '暂无租户；iOS 用户登录后通过 POST /tenants 创建租户。'}
-			</div>
-		{:else}
-			<div class="overflow-x-auto">
-				<table class="w-full min-w-[680px] text-sm">
-					<thead>
-						<tr class="border-b text-left text-muted-foreground">
-							<th class="px-2 py-2 font-medium">租户</th>
-							<th class="px-2 py-2 font-medium">套餐</th>
-							<th class="px-2 py-2 font-medium">状态</th>
-							<th class="px-2 py-2 font-medium">创建时间</th>
-							<th class="px-2 py-2 text-right font-medium">操作</th>
-						</tr>
-					</thead>
-					<tbody>
-						{#each tenants as tenant (tenant.id)}
-							<tr class="border-b last:border-0">
-								<td class="px-2 py-3">
-									<div class="font-medium">{tenant.name}</div>
-									<div class="font-mono text-xs text-muted-foreground">{tenant.slug}</div>
-								</td>
-								<td class="px-2 py-3"><Badge variant="outline">{tenant.plan}</Badge></td>
-								<td class="px-2 py-3">
-									<Badge variant={tenant.status === 'active' ? 'default' : 'destructive'}>
-										{tenant.status === 'active' ? '正常' : '已禁用'}
-									</Badge>
-								</td>
-								<td class="px-2 py-3 text-muted-foreground">{formatDate(tenant.createdAt)}</td>
-								<td class="px-2 py-3">
-									<div class="flex justify-end gap-2">
-										<Button
-											variant="ghost"
-											size="sm"
-											disabled={detailLoading && detailId === tenant.id}
-											onclick={() => showDetail(tenant.id)}
-										>
-											{detailId === tenant.id ? '收起详情' : '详情'}
-										</Button>
-										<Button
-											variant={tenant.status === 'active' ? 'outline' : 'secondary'}
-											size="sm"
-											disabled={busyId === tenant.id}
-											onclick={() => toggleStatus(tenant)}
-										>
-											{#if busyId === tenant.id}
-												<Spinner class="size-3.5" />
-											{:else if tenant.status === 'active'}
-												<CircleXIcon class="size-3.5" /> 禁用
-											{:else}
-												<CircleCheckIcon class="size-3.5" /> 启用
-											{/if}
-										</Button>
-									</div>
-								</td>
+				{#snippet badge()}
+					{#if !loading && !loadError}
+						<Badge variant="secondary">{total} 个租户</Badge>
+					{/if}
+				{/snippet}
+				<AdminSearchForm
+					bind:value={searchInput}
+					placeholder="按名称或 slug 搜索…"
+					ariaLabel="搜索租户"
+					hasActiveFilter={Boolean(activeSearch)}
+					onSubmit={applySearch}
+					onClear={clearSearch}
+				>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={loading || refreshing}
+						onclick={() => void loadTenants({ silent: true })}
+					>
+						{#if refreshing}
+							<Spinner class="size-3.5" />
+						{:else}
+							<RefreshCwIcon class="size-3.5" />
+						{/if}
+						刷新
+					</Button>
+				</AdminSearchForm>
+			</AdminPanelHeader>
+		</Card.Header>
+
+		<Card.Content class="flex flex-col gap-4">
+			{#if loading}
+				{#each Array.from({ length: 4 }, (_, i) => i) as i (i)}
+					<Skeleton class="h-12 w-full" />
+				{/each}
+			{:else if loadError && tenants.length === 0}
+				<AdminErrorState message={loadError} onRetry={() => loadTenants()} />
+			{:else if tenants.length === 0}
+				<AdminEmptyState
+					message={activeSearch ? '没有匹配的租户。' : '暂无租户。'}
+					hint={activeSearch ? undefined : 'iOS 用户登录后通过 POST /tenants 创建租户。'}
+				/>
+			{:else}
+				{#if loadError}
+					<p
+						class="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+					>
+						刷新失败：{loadError}（展示的是上次结果）
+					</p>
+				{/if}
+				<div class="overflow-x-auto">
+					<table class="w-full min-w-[680px] text-sm">
+						<thead>
+							<tr class="border-b text-left text-xs text-muted-foreground">
+								<th class="px-2 py-2 font-medium">租户</th>
+								<th class="px-2 py-2 font-medium">套餐</th>
+								<th class="px-2 py-2 font-medium">状态</th>
+								<th class="px-2 py-2 font-medium">创建时间</th>
+								<th class="px-2 py-2 text-right font-medium">操作</th>
 							</tr>
-							{#if detailId === tenant.id}
-								<tr class="bg-muted/40">
-									<td colspan="5" class="px-4 py-3 text-xs">
-										{#if detailLoading}
-											<div class="flex items-center gap-2 text-muted-foreground">
-												<Spinner class="size-3.5" /> 正在读取详情…
-											</div>
-										{:else if detail}
-											<div class="flex flex-col gap-4">
-												<div>
-													<p class="mb-1.5 font-medium">成员</p>
-													{#if detail.members.length === 0}
-														<p class="text-muted-foreground">该租户暂无成员。</p>
-													{:else}
-														<ul class="flex flex-col gap-1.5">
-															{#each detail.members as member (member.id)}
-																<li class="flex flex-wrap items-center gap-2">
-																	<span class="font-medium">
-																		{member.displayName || '未设置昵称'}
-																	</span>
-																	<Badge variant="secondary">{member.role}</Badge>
-																	<span class="text-muted-foreground">{member.status}</span>
-																	<span class="font-mono text-muted-foreground">
-																		{member.userId}
-																	</span>
-																</li>
-															{/each}
-														</ul>
-													{/if}
-												</div>
-
-												{#if entitlements}
-													<div class="flex flex-col gap-2 border-t pt-3">
-														<div class="flex flex-wrap items-center gap-2">
-															<p class="font-medium">套餐与配额</p>
-															<Badge variant="outline">{entitlements.plan}</Badge>
-														</div>
-														{#if usage}
-															<p class="text-muted-foreground">
-																存储：{formatBytes(usage.storage.usedBytes)} / {formatBytes(
-																	usage.storage.limitBytes
-																)}
-															</p>
-															<p class="text-muted-foreground">
-																本月 AI（{usage.ai.month}）：{formatCount(usage.ai.tokens)} / {formatCount(
-																	usage.ai.limitTokens
-																)} tokens · {formatCount(usage.ai.calls)} / {formatCount(
-																	usage.ai.limitCalls
-																)} 次
-															</p>
-														{/if}
-
-														<form
-															class="flex flex-wrap items-center gap-2"
-															onsubmit={(event) => {
-																event.preventDefault();
-																void savePlan(tenant.id);
-															}}
-														>
-															<label class="text-muted-foreground" for="tenant-plan-{tenant.id}">
-																套餐
-															</label>
-															<select
-																id="tenant-plan-{tenant.id}"
-																class="h-8 rounded-md border bg-background px-2 text-xs"
-																bind:value={selectedPlan}
-															>
-																{#each plans as plan (plan.code)}
-																	<option value={plan.code}>{plan.name}（{plan.code}）</option>
-																{/each}
-															</select>
-															<Button
-																type="submit"
-																variant="outline"
-																size="sm"
-																disabled={savingPlan || selectedPlan === entitlements.plan}
-															>
-																{#if savingPlan}<Spinner class="size-3.5" />{/if}
-																保存套餐
-															</Button>
-														</form>
-
-														<form
-															class="flex flex-col gap-1.5"
-															onsubmit={(event) => {
-																event.preventDefault();
-																void saveOverrides(tenant.id);
-															}}
-														>
-															<p class="text-muted-foreground">配额覆写（留空 = 跟随套餐）</p>
-															{#each LIMIT_FIELDS as field (field.key)}
-																<div class="flex flex-wrap items-center gap-2">
-																	<span class="w-28">{field.label}</span>
-																	<span class="w-24 text-muted-foreground">
-																		默认 {formatLimit(field, planDefault(field.key))}
-																	</span>
-																	<Input
-																		type="text"
-																		inputmode="numeric"
-																		class="h-8 w-32"
-																		placeholder="覆盖值"
-																		aria-label={`${field.label}覆写值`}
-																		bind:value={overrideDrafts[field.key].value}
-																	/>
-																	<Input
-																		type="text"
-																		class="h-8 w-44"
-																		placeholder="备注（可选）"
-																		aria-label={`${field.label}备注`}
-																		bind:value={overrideDrafts[field.key].note}
-																	/>
-																</div>
-															{/each}
-															<div>
-																<Button
-																	type="submit"
-																	variant="outline"
-																	size="sm"
-																	disabled={savingOverrides}
-																>
-																	{#if savingOverrides}<Spinner class="size-3.5" />{/if}
-																	保存配额覆写
-																</Button>
-															</div>
-														</form>
-													</div>
+						</thead>
+						<tbody>
+							{#each tenants as tenant (tenant.id)}
+								<tr
+									class="border-b transition-colors last:border-0 {detailId === tenant.id
+										? 'bg-muted/50'
+										: 'hover:bg-muted/30'}"
+								>
+									<td class="px-2 py-3">
+										<div class="font-medium">{tenant.name}</div>
+										<div class="font-mono text-xs text-muted-foreground">{tenant.slug}</div>
+									</td>
+									<td class="px-2 py-3"><Badge variant="outline">{tenant.plan}</Badge></td>
+									<td class="px-2 py-3">
+										<Badge variant={tenant.status === 'active' ? 'default' : 'destructive'}>
+											{tenant.status === 'active' ? '正常' : '已禁用'}
+										</Badge>
+									</td>
+									<td class="px-2 py-3 text-muted-foreground">{formatDate(tenant.createdAt)}</td>
+									<td class="px-2 py-3">
+										<div class="flex justify-end gap-2">
+											<Button
+												variant={detailId === tenant.id ? 'secondary' : 'ghost'}
+												size="sm"
+												aria-expanded={detailId === tenant.id}
+												disabled={detailLoading && detailId === tenant.id}
+												onclick={() => showDetail(tenant.id)}
+											>
+												{detailId === tenant.id ? '收起详情' : '详情'}
+											</Button>
+											<Button
+												variant={tenant.status === 'active' ? 'outline' : 'secondary'}
+												size="sm"
+												disabled={busyId === tenant.id}
+												onclick={() => toggleStatus(tenant)}
+											>
+												{#if busyId === tenant.id}
+													<Spinner class="size-3.5" />
+												{:else if tenant.status === 'active'}
+													<CircleXIcon class="size-3.5" /> 禁用
+												{:else}
+													<CircleCheckIcon class="size-3.5" /> 启用
 												{/if}
-											</div>
-										{/if}
+											</Button>
+										</div>
 									</td>
 								</tr>
-							{/if}
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		{/if}
-	</Card.Content>
-
-	{#if !loading && !loadError && (pageNumber > 1 || hasNextPage)}
-		<Card.Footer class="justify-between border-t">
-			<p class="text-sm text-muted-foreground">第 {pageNumber} 页</p>
-			<div class="flex gap-2">
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={pageNumber <= 1}
-					onclick={() => {
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				<AdminPagination
+					page={pageNumber}
+					{total}
+					{hasNextPage}
+					disabled={loading || refreshing}
+					onPrev={() => {
 						pageNumber -= 1;
 						void loadTenants();
 					}}
-				>
-					上一页
-				</Button>
-				<Button
-					variant="outline"
-					size="sm"
-					disabled={!hasNextPage}
-					onclick={() => {
+					onNext={() => {
 						pageNumber += 1;
 						void loadTenants();
 					}}
-				>
-					下一页
-				</Button>
-			</div>
-		</Card.Footer>
+				/>
+			{/if}
+		</Card.Content>
+	</Card.Root>
+
+	{#if detailId}
+		<Card.Root id="tenant-detail" class="scroll-mt-20">
+			<Card.Header>
+				<div class="flex flex-wrap items-start justify-between gap-3">
+					<div class="min-w-0">
+						<Card.Title class="text-lg">
+							{detail ? detail.name : '租户详情'}
+						</Card.Title>
+						<Card.Description class="mt-1 flex flex-wrap items-center gap-2">
+							{#if detail}
+								<span class="font-mono text-xs">{detail.slug}</span>
+								<Badge variant="outline">{detail.plan}</Badge>
+								<Badge variant={detail.status === 'active' ? 'default' : 'destructive'}>
+									{detail.status === 'active' ? '正常' : '已禁用'}
+								</Badge>
+								<span class="text-xs">创建于 {formatDate(detail.createdAt)}</span>
+							{:else}
+								正在读取租户信息…
+							{/if}
+						</Card.Description>
+					</div>
+					<div class="flex gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={detailLoading || !detailId}
+							onclick={() => void retryDetail()}
+						>
+							<RefreshCwIcon class="size-3.5" /> 刷新
+						</Button>
+						<Button variant="ghost" size="icon-sm" aria-label="关闭详情" onclick={closeDetail}>
+							<XIcon class="size-4" />
+						</Button>
+					</div>
+				</div>
+			</Card.Header>
+
+			<Card.Content class="flex flex-col gap-6">
+				{#if detailLoading}
+					<div class="grid gap-4 md:grid-cols-2">
+						<Skeleton class="h-40 w-full" />
+						<Skeleton class="h-40 w-full" />
+					</div>
+					<Skeleton class="h-24 w-full" />
+				{:else if detailError}
+					<AdminErrorState message={detailError} onRetry={() => void retryDetail()} />
+				{:else if detail}
+					<section class="flex flex-col gap-2">
+						<h3 class="text-sm font-medium">
+							成员 <span class="text-muted-foreground">（{detail.members.length}）</span>
+						</h3>
+						{#if detail.members.length === 0}
+							<AdminEmptyState message="该租户暂无成员。" />
+						{:else}
+							<ul class="divide-y rounded-lg border">
+								{#each detail.members as member (member.id)}
+									<li class="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+										<span class="font-medium">{member.displayName || '未设置昵称'}</span>
+										<Badge variant="secondary">{roleLabel[member.role] ?? member.role}</Badge>
+										<Badge variant={member.status === 'active' ? 'outline' : 'destructive'}>
+											{member.status === 'active' ? '正常' : '已停用'}
+										</Badge>
+										<span class="ml-auto font-mono text-xs text-muted-foreground">
+											{shortId(member.userId)}
+										</span>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</section>
+
+					{#if entitlements}
+						<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+							<section class="flex flex-col gap-3">
+								<div class="flex flex-wrap items-center gap-2">
+									<h3 class="text-sm font-medium">用量</h3>
+									<Badge variant="outline">{entitlements.plan}</Badge>
+								</div>
+								{#if usage}
+									<div class="flex flex-col gap-3 rounded-lg border p-4">
+										<AdminUsageBar
+											label="存储空间"
+											used={usage.storage.usedBytes}
+											limit={usage.storage.limitBytes}
+											usedText={formatBytes(usage.storage.usedBytes)}
+											limitText={formatBytes(usage.storage.limitBytes)}
+										/>
+										<AdminUsageBar
+											label="本月 AI Tokens（{usage.ai.month}）"
+											used={usage.ai.tokens}
+											limit={usage.ai.limitTokens}
+											usedText={formatCount(usage.ai.tokens)}
+											limitText={formatCount(usage.ai.limitTokens)}
+										/>
+										<AdminUsageBar
+											label="本月 AI 调用次数"
+											used={usage.ai.calls}
+											limit={usage.ai.limitCalls}
+											usedText={formatCount(usage.ai.calls)}
+											limitText={formatCount(usage.ai.limitCalls)}
+										/>
+									</div>
+								{:else}
+									<Skeleton class="h-32 w-full" />
+								{/if}
+
+								<form
+									class="flex flex-wrap items-center gap-2"
+									onsubmit={(event) => {
+										event.preventDefault();
+										void savePlan(detailId ?? '');
+									}}
+								>
+									<label class="text-sm text-muted-foreground" for="tenant-plan"> 套餐 </label>
+									<select
+										id="tenant-plan"
+										class="h-8 rounded-md border bg-background px-2 text-sm"
+										bind:value={selectedPlan}
+									>
+										{#each plans as plan (plan.code)}
+											<option value={plan.code}>{plan.name}（{plan.code}）</option>
+										{/each}
+									</select>
+									<Button
+										type="submit"
+										variant="outline"
+										size="sm"
+										disabled={savingPlan || selectedPlan === entitlements.plan}
+									>
+										{#if savingPlan}<Spinner class="size-3.5" />{/if}
+										保存套餐
+									</Button>
+								</form>
+							</section>
+
+							<section class="flex flex-col gap-3">
+								<div>
+									<h3 class="text-sm font-medium">配额覆写</h3>
+									<p class="mt-0.5 text-xs text-muted-foreground">留空则跟随套餐默认限额。</p>
+								</div>
+								<form
+									class="flex flex-col gap-3 rounded-lg border p-4"
+									onsubmit={(event) => {
+										event.preventDefault();
+										void saveOverrides(detailId ?? '');
+									}}
+								>
+									<div
+										class="hidden grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)] gap-2 text-xs text-muted-foreground sm:grid"
+									>
+										<span>限额项</span>
+										<span>覆写值</span>
+										<span>备注（可选）</span>
+									</div>
+									{#each LIMIT_FIELDS as field (field.key)}
+										<div
+											class="grid gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)] sm:items-center"
+										>
+											<div class="text-sm sm:text-xs">
+												<span class="font-medium sm:font-normal">{field.label}</span>
+												<span class="mt-0.5 block text-xs text-muted-foreground">
+													默认 {formatLimit(field, planDefault(field.key))}
+												</span>
+											</div>
+											<Input
+												type="text"
+												inputmode="numeric"
+												class="h-8"
+												placeholder="覆盖值"
+												aria-label={`${field.label}覆写值`}
+												bind:value={overrideDrafts[field.key].value}
+											/>
+											<Input
+												type="text"
+												class="h-8"
+												placeholder="备注"
+												aria-label={`${field.label}备注`}
+												bind:value={overrideDrafts[field.key].note}
+											/>
+										</div>
+									{/each}
+									<div>
+										<Button type="submit" variant="outline" size="sm" disabled={savingOverrides}>
+											{#if savingOverrides}<Spinner class="size-3.5" />{/if}
+											保存配额覆写
+										</Button>
+									</div>
+								</form>
+							</section>
+						</div>
+					{/if}
+				{/if}
+			</Card.Content>
+		</Card.Root>
 	{/if}
-</Card.Root>
+</div>
