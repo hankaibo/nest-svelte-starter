@@ -703,4 +703,90 @@ describe('API (e2e)', () => {
       expect(res.status).toBe(404);
     });
   });
+
+  describe('avatar', () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const AVATAR_MAX_SIZE = 2 * 1024 * 1024;
+
+    const uploadAvatar = (body: Buffer = PNG, filename = 'avatar.png', contentType = 'image/png') => {
+      let pending = request(app.getHttpServer())
+        .post('/api/v1/users/me/avatar')
+        .set('Origin', WEB_ORIGIN);
+      if (cookieJar) pending = pending.set('Cookie', cookieJar);
+      return pending.attach('file', body, { filename, contentType });
+    };
+
+    it('sets avatarKey/avatarUrl across /auth/me and the admin user list', async () => {
+      await signUp();
+      const uploaded = await uploadAvatar();
+      expect(uploaded.status).toBe(200);
+      expect(uploaded.body.avatarKey).toMatch(/^[0-9a-f-]+\.png$/);
+      expect(uploaded.body.avatarUrl).toBe(
+        `http://localhost:4100/api/v1/files/${uploaded.body.avatarKey}`,
+      );
+
+      const me = await asUser('get', '/api/v1/auth/me');
+      expect(me.body.avatarKey).toBe(uploaded.body.avatarKey);
+      expect(me.body.avatarUrl).toBe(uploaded.body.avatarUrl);
+
+      await pool.query("UPDATE users SET roles = '{user,admin}' WHERE id = $1", [me.body.id]);
+      const list = await asUser('get', '/api/v1/admin/users');
+      expect(list.body.data[0].avatarKey).toBe(uploaded.body.avatarKey);
+      expect(list.body.data[0].avatarUrl).toBe(uploaded.body.avatarUrl);
+    });
+
+    it('deletes the previous avatar file when replacing it', async () => {
+      await signUp();
+      const first = await uploadAvatar();
+      expect(first.status).toBe(200);
+      const second = await uploadAvatar();
+      expect(second.status).toBe(200);
+      expect(second.body.avatarKey).not.toBe(first.body.avatarKey);
+
+      const oldFile = await request(app.getHttpServer()).get(`/api/v1/files/${first.body.avatarKey}`);
+      expect(oldFile.status).toBe(404);
+      const newFile = await request(app.getHttpServer()).get(`/api/v1/files/${second.body.avatarKey}`);
+      expect(newFile.status).toBe(200);
+    });
+
+    it('clears the avatar and deletes the file on removal', async () => {
+      await signUp();
+      const uploaded = await uploadAvatar();
+      expect(uploaded.status).toBe(200);
+
+      const removed = await asUser('delete', '/api/v1/users/me/avatar');
+      expect(removed.status).toBe(200);
+      expect(removed.body.avatarKey).toBeNull();
+      expect(removed.body.avatarUrl).toBeNull();
+      expect((await asUser('get', '/api/v1/auth/me')).body.avatarKey).toBeNull();
+      expect(
+        (await request(app.getHttpServer()).get(`/api/v1/files/${uploaded.body.avatarKey}`)).status,
+      ).toBe(404);
+    });
+
+    it('rejects a non-image file without changing the avatar', async () => {
+      await signUp();
+      const current = await uploadAvatar();
+      const currentKey = current.body.avatarKey;
+
+      const bad = await uploadAvatar(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'), 'bad.png');
+      expect(bad.status).toBe(415);
+      const me = await asUser('get', '/api/v1/auth/me');
+      expect(me.body.avatarKey).toBe(currentKey);
+    });
+
+    it('rejects avatars over the size limit', async () => {
+      await signUp();
+      const res = await uploadAvatar(Buffer.concat([PNG, Buffer.alloc(AVATAR_MAX_SIZE + 1)]));
+      expect(res.status).toBe(413);
+    });
+
+    it('requires sign-in to change the avatar', async () => {
+      const res = await uploadAvatar();
+      expect(res.status).toBe(401);
+    });
+  });
 });

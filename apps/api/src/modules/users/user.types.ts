@@ -9,6 +9,8 @@ export interface AuthUser {
   emailVerified: boolean;
   roles: UserRole[];
   createdAt: Date;
+  avatarKey: string | null;
+  avatarUrl: string | null;
 }
 
 /** Admin view of a user: the auth shape plus the disable flag. Never includes the password hash. */
