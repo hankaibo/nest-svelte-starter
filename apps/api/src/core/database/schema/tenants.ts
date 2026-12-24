@@ -11,6 +11,8 @@ export const tenants = pgTable('tenants', {
     .notNull()
     .default('free')
     .references(() => plans.code),
+  /** `default` | `manual` | `apple_iap`: prevents Apple expiry from clobbering manual overrides. */
+  planSource: varchar('plan_source', { length: 20 }).notNull().default('default'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

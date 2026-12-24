@@ -1,8 +1,12 @@
-import { z } from 'zod';
-import { TENANT_ROLE_VALUES } from './tenant-auth.js';
-import { uuidSchema } from './common.js';
+import { z } from "zod";
+import { TENANT_ROLE_VALUES } from "./tenant-auth.js";
+import { uuidSchema } from "./common.js";
 
-export const TENANT_STATUS_VALUES = ['active', 'disabled'] as const;
+export const TENANT_STATUS_VALUES = ["active", "disabled"] as const;
+
+/** Origin of the current `tenants.plan`: default free, admin manual override, or Apple IAP. */
+export const PLAN_SOURCE_VALUES = ["default", "manual", "apple_iap"] as const;
+export type PlanSource = (typeof PLAN_SOURCE_VALUES)[number];
 
 export const tenantSchema = z.object({
   id: uuidSchema,
@@ -10,8 +14,9 @@ export const tenantSchema = z.object({
   slug: z.string(),
   status: z.enum(TENANT_STATUS_VALUES),
   plan: z.string(),
+  planSource: z.enum(PLAN_SOURCE_VALUES),
   createdAt: z.string().datetime(),
-  updatedAt: z.string().datetime()
+  updatedAt: z.string().datetime(),
 });
 
 export const tenantMemberSchema = z.object({
@@ -21,15 +26,15 @@ export const tenantMemberSchema = z.object({
   displayName: z.string().nullable(),
   role: z.enum(TENANT_ROLE_VALUES),
   status: z.string(),
-  createdAt: z.string().datetime()
+  createdAt: z.string().datetime(),
 });
 
 export const createTenantSchema = z.object({
-  name: z.string().trim().min(1).max(100)
+  name: z.string().trim().min(1).max(100),
 });
 
 export const updateTenantSchema = z.object({
-  name: z.string().trim().min(1).max(100)
+  name: z.string().trim().min(1).max(100),
 });
 
 /** A tenant the caller belongs to (GET /tenants, POST /tenants). */
@@ -38,14 +43,14 @@ export const myTenantSchema = z.object({
   name: z.string(),
   slug: z.string(),
   role: z.enum(TENANT_ROLE_VALUES),
-  joinedAt: z.string().datetime()
+  joinedAt: z.string().datetime(),
 });
 
 export const changeMemberRoleSchema = z.object({
-  role: z.enum(TENANT_ROLE_VALUES)
+  role: z.enum(TENANT_ROLE_VALUES),
 });
 
-export const AUDIT_ACTOR_TYPES = ['user', 'platform_admin'] as const;
+export const AUDIT_ACTOR_TYPES = ["user", "platform_admin", "system"] as const;
 
 export type AuditActorType = (typeof AUDIT_ACTOR_TYPES)[number];
 
@@ -56,15 +61,15 @@ export const auditEventSchema = z.object({
   actorType: z.enum(AUDIT_ACTOR_TYPES),
   action: z.string(),
   data: z.record(z.string(), z.unknown()),
-  createdAt: z.string().datetime()
+  createdAt: z.string().datetime(),
 });
 
 export const auditEventQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50)
+  limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 
 export type Tenant = z.infer<typeof tenantSchema>;
-export type TenantStatus = z.infer<typeof tenantSchema>['status'];
+export type TenantStatus = z.infer<typeof tenantSchema>["status"];
 export type TenantMember = z.infer<typeof tenantMemberSchema>;
 export type CreateTenantInput = z.infer<typeof createTenantSchema>;
 export type UpdateTenantInput = z.infer<typeof updateTenantSchema>;

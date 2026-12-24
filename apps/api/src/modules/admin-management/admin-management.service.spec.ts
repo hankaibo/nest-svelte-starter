@@ -11,6 +11,7 @@ const tenant: TenantRow = {
   slug: 'demo-abcd',
   status: 'active',
   plan: 'free',
+  planSource: 'default',
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 };
@@ -82,6 +83,7 @@ describe('AdminManagementService', () => {
           slug: 'demo-abcd',
           status: 'active',
           plan: 'free',
+          planSource: 'default',
           createdAt: tenant.createdAt.toISOString(),
           updatedAt: tenant.updatedAt.toISOString(),
         },
@@ -139,7 +141,9 @@ describe('AdminManagementService', () => {
 
   it('disables a user and revokes their refresh tokens', async () => {
     const { repository, tokenService, service } = setup();
-    await expect(service.setUserStatus(user.id, { disabled: true })).resolves.toMatchObject({ disabled: true });
+    await expect(service.setUserStatus(user.id, { disabled: true })).resolves.toMatchObject({
+      disabled: true,
+    });
     expect(repository.setUserStatus).toHaveBeenCalledWith(user.id, true);
     expect(tokenService.revokeAll).toHaveBeenCalledWith(user.id);
   });
@@ -152,7 +156,11 @@ describe('AdminManagementService', () => {
     repository.findUserById.mockResolvedValue(null);
     await expect(service.getTenant(tenant.id)).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.getUser(user.id)).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.setTenantStatus(tenant.id, { status: 'disabled' })).rejects.toBeInstanceOf(NotFoundException);
-    await expect(service.setUserStatus(user.id, { disabled: true })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.setTenantStatus(tenant.id, { status: 'disabled' })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+    await expect(service.setUserStatus(user.id, { disabled: true })).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 });

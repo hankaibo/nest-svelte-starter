@@ -1,6 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, asc, eq, sql } from 'drizzle-orm';
-import { DEFAULT_PLANS } from '@starter/contracts';
+import { DEFAULT_PLANS, type PlanSource } from '@starter/contracts';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
 import {
@@ -75,10 +75,11 @@ export class EntitlementsRepository {
     conn: DbExecutor,
     tenantId: string,
     plan: string,
+    planSource: PlanSource = 'manual',
   ): Promise<TenantRow | null> {
     const [row] = await conn
       .update(tenants)
-      .set({ plan, updatedAt: new Date() })
+      .set({ plan, planSource, updatedAt: new Date() })
       .where(eq(tenants.id, tenantId))
       .returning();
     return row ?? null;

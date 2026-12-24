@@ -1,6 +1,10 @@
 import { generateKeyPairSync } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { loadAppConfig, validateEnv } from './app.config.js';
+
+const testRootPem = readFileSync(resolve(process.cwd(), 'test/fixtures/apple-unit-test-root.pem'), 'utf8');
 
 const baseEnv = (): NodeJS.ProcessEnv => ({
   NODE_ENV: 'development',
@@ -19,6 +23,9 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   STORAGE_PUBLIC_BASE_URL: 'https://api.example.com/api/v1/files',
   FILE_SIGNING_SECRET: 's'.repeat(40),
   AI_KEY_ENCRYPTION_SECRET: Buffer.alloc(32, 9).toString('base64'),
+  APPLE_ROOT_CA_PEM: testRootPem,
+  APPLE_BUNDLE_ID: 'cn.example.app',
+  APPLE_PRODUCT_PLAN_MAP: '{"com.example.app.pro.monthly":"pro","com.example.app.pro.yearly":"pro"}',
 });
 
 describe('validateEnv', () => {
@@ -306,6 +313,74 @@ describe('storage public URL', () => {
       expect(loadAppConfig().storage.publicBaseUrl).toBe('https://api-xxx.mypandora.cn/api/v1/files');
     } finally {
       process.env = previous;
+    }
+  });
+});
+
+describe('Apple IAP env validation', () => {
+  it('requires root CA, bundleId and product plan map in production by default', () => {
+    expect(() => validateEnv({ ...productionEnv(), APPLE_ROOT_CA_PEM: '' })).toThrow(/APPLE_ROOT_CA/);
+    expect(() => validateEnv({ ...productionEnv(), APPLE_BUNDLE_ID: '' })).toThrow(/APPLE_BUNDLE_ID/);
+    expect(() => validateEnv({ ...productionEnv(), APPLE_PRODUCT_PLAN_MAP: '' })).toThrow(
+      /APPLE_PRODUCT_PLAN_MAP/,
+    );
+    expect(() =>
+      validateEnv({
+        ...productionEnv(),
+        APPLE_IAP_ENABLED: 'false',
+        APPLE_ROOT_CA_PEM: undefined,
+        APPLE_BUNDLE_ID: undefined,
+        APPLE_PRODUCT_PLAN_MAP: undefined,
+      }),
+    ).not.toThrow();
+  });
+
+  it('rejects invalid product map JSON and unparsable root certificates', () => {
+    expect(() => validateEnv({ ...productionEnv(), APPLE_PRODUCT_PLAN_MAP: '{bad json' })).toThrow(
+      /APPLE_PRODUCT_PLAN_MAP/,
+    );
+    expect(() => validateEnv({ ...productionEnv(), APPLE_PRODUCT_PLAN_MAP: '{"p": 1}' })).toThrow(
+      /APPLE_PRODUCT_PLAN_MAP/,
+    );
+    expect(() => validateEnv({ ...productionEnv(), APPLE_ROOT_CA_PEM: 'not-a-certificate' })).toThrow(
+      /X\.509/,
+    );
+  });
+
+  it('validates App Store Connect API key group separately from Sign in with Apple key', () => {
+    const keyPem = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
+    expect(() => validateEnv({ ...baseEnv(), APPLE_ASC_ISSUER_ID: 'issuer-1' })).toThrow(
+      /must all be set together/,
+    );
+    expect(() =>
+      validateEnv({
+        ...baseEnv(),
+        APPLE_ASC_ISSUER_ID: 'issuer-1',
+        APPLE_ASC_KEY_ID: 'asc-key-1',
+        APPLE_ASC_PRIVATE_KEY: keyPem,
+      }),
+    ).not.toThrow();
+    const prev = process.env;
+    try {
+      process.env = {
+        ...baseEnv(),
+        APPLE_ASC_ISSUER_ID: 'issuer-1',
+        APPLE_ASC_KEY_ID: 'asc-key-1',
+        APPLE_ASC_PRIVATE_KEY: keyPem,
+        APPLE_PRODUCT_PLAN_MAP: '{"com.example.pro":"pro"}',
+      };
+      const cfg = loadAppConfig();
+      expect(cfg.billing.api).toEqual({
+        issuerId: 'issuer-1',
+        keyId: 'asc-key-1',
+        privateKeyPem: keyPem.trim(),
+        environment: 'production',
+      });
+      expect(cfg.billing.productPlanMap).toEqual({ 'com.example.pro': 'pro' });
+    } finally {
+      process.env = prev;
     }
   });
 });

@@ -38,6 +38,7 @@ nest-svelte-starter/
 │   │   │   │   ├── platform-admin/ # 平台管理员：JWT 签发/验证 + 管理员鉴权守卫
 │   │   │   │   ├── admin-management/ # 管理员：租户/用户列表、详情、启停
 │   │   │   │   ├── entitlements/ # 租户套餐、配额覆写、用量（租户域 + 管理端接口）
+│   │   │   │   ├── billing/    # Apple 内购订阅：JWS 验签、ASSN V2 回调、状态机与套餐同步、定时对账
 │   │   │   │   ├── tenant-auth/ # Apple identityToken 校验 + 身份 JWT + 刷新令牌
 │   │   │   │   ├── tenants/    # 租户 CRUD、成员与角色、TenantGuard / MinRole / CurrentMembership
 │   │   │   │   ├── entitlements/ # 套餐(plans)、配额覆写、用量查询与 EntitlementService.assertAllowed
@@ -110,7 +111,8 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | PATCH | `/api/v1/admin/users/:id/status` | 启用/禁用用户（禁用会撤销 refresh token 家族） |
 | GET | `/api/v1/admin/plans` | 全部套餐及其 `limits`（内置 free/pro/max 按固定顺序） |
 | GET | `/api/v1/admin/tenants/:id/entitlements` | 租户有效权益：`{ plan, limits, overrides }`（套餐叠加未过期覆写） |
-| PUT | `/api/v1/admin/tenants/:id/plan` | `{ plan }` 改套餐；未知/停用套餐 422；审计 `tenant.plan_changed`（`actorType: platform_admin`） |
+| PUT | `/api/v1/admin/tenants/:id/plan` | `{ plan }` 改套餐（同时将 `planSource` 置为 `manual`）；未知/停用套餐 422；审计 `tenant.plan_changed`（`actorType: platform_admin`） |
+| GET | `/api/v1/admin/tenants/:id/subscription` | 只读查看租户 Apple 订阅链（`subscriptions`）、当前套餐与 `planSource` |
 | PUT | `/api/v1/admin/tenants/:id/quota-overrides` | `{ overrides: [{ key, value, note?, expiresAt? }] }` 整体替换覆写（`[]` 清空）；审计 `tenant.quota_overrides_replaced` |
 | GET | `/api/v1/admin/tenants/:id/usage` | 租户存储与本月 AI 用量 |
 | GET/POST | `/api/v1/admin/ai-providers` | AI 供应商列表（Key 只返回末四位 `apiKeyLast4`）/ 新建（`{ name, kind?, baseUrl, apiKey, enabled? }`，`kind` 目前仅 `openai-compatible`） |
@@ -152,7 +154,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - `audit_events` append-only：只在业务写入成功的同一事务内追加，被拒请求（404/403/409）不写。
 - 成员移除**不**撤销其 refresh token（身份仍有效，只是失去该租户访问）；平台管理员禁用用户时才 `revokeAll`。
 - 成员“加入”入口（邀请码 / 后台加成员）尚未在本阶段实现，为 danna 扩展包预留 `POST /tenants/:tenantId/members`。
-- 审计 `actorType`：`user`（`actor_id` = `users.id`）或 `platform_admin`（`actor_id` = `platform_admins.id`，管理端操作）；`actor_id` 为多态 uuid，不再加外键。
+- 审计 `actorType`：`user`（`actor_id` = `users.id`）、`platform_admin`（`actor_id` = `platform_admins.id`，管理端操作）或 `system`（`actor_id` = `null`，Apple 回调 / 定时对账自动触发）；`actor_id` 为多态 uuid，不加外键。
 
 **套餐、配额与用量（P1 权益内核）**
 
@@ -170,6 +172,35 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - `assertAllowed` 的 `need`：`{ kind:'storage', addBytes }`（`addBytes <= 0` 永远放行，降级后仍可删除）、`{ kind:'aiTokens', tokens }`、`{ kind:'aiCalls', calls? }`（默认 1）、`{ kind:'members', additional? }`（默认 1，统计 active membership）、`{ kind:'stores', current, additional? }`（P1 尚无 `stores` 表，调用方传当前数量；Part B 接入）。
 - 降级/覆写降低限额**不删数据、不改账本**：旧数据可读，只阻止新增；`GET /tenants/:tenantId/usage` 在超限时仍返回真实 `usedBytes`/`tokens`（可大于 `limit`）。
 - 用量账本：`tenant_usage.storage_bytes` 由 P2 文件模块在业务事务内维护（删除释放，每日 03:00 重算修复漂移）；`ai_usage_counters` 由 P3 AI 网关维护（`period` 为 UTC 自然月 `YYYY-MM`，`periodEnd` 为下月 1 日 00:00 UTC，每次调用同时累加 `feature` 行与 `'*'` 租户合计行）。
+
+**苹果内购订阅（Apple IAP 自动续期订阅，StoreKit 2 + App Store Server Notifications V2）**
+
+用户付给 Apple 只完成扣款；租户套餐 `tenants.plan` 的开通、续费、宽限、降级与退款回收由后端根据**验签通过的 Apple JWS** 与状态机决定，绝不采信客户端自报的「已付款」或 `productId` / `originalTransactionId`。
+
+| 方法 | 路径 | 鉴权 / 角色 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/api/v1/billing/products` | 租户 JWT（登录） | 当前配置的 `productId → planCode` 映射列表 |
+| GET | `/api/v1/tenants/:tenantId/billing/subscription` | 租户 JWT，member+ | `{ subscription, subscriptions, plan, planSource }` |
+| POST | `/api/v1/tenants/:tenantId/billing/apple/sync` | 租户 JWT，**owner**（限流 30 次/分） | body `{ receipt }` 传 StoreKit 2 `transaction.jwsRepresentation`；本地验签 + 可选 Server API 状态复核 + 绑定租户 + 更新 `tenants.plan` |
+| POST | `/api/v1/tenants/:tenantId/billing/apple/restore` | 租户 JWT，**owner**（限流 20 次/分） | body `{ receipt }`（iOS `AppStore.sync()` 后的 current entitlement JWS）；返回 `{ restored, subscription, plan, planSource }`，`restored` 表示当前是否享有付费权益 |
+| POST | `/api/v1/billing/apple/notifications` | **公开**（`@Public()`，限流 300 次/分；安全性完全依赖 JWS 验签） | App Store Server Notifications V2 回调，验签 + `notificationUUID` 去重 + `signedDate` 乱序保护 |
+
+核心规则：
+
+- **商品映射**：`APPLE_PRODUCT_PLAN_MAP` JSON（如 `{"com.example.pro.monthly":"pro","com.example.pro.yearly":"pro"}`）支持月付/年付等多个 `productId` 映射同一档套餐。未映射的 `productId` 返回 **422 `APPLE_PRODUCT_UNMAPPED`**（绝不静默降级成 `free`）；映射套餐在 `plans` 表中不存在或未启用返回 422 `APPLE_PRODUCT_PLAN_INACTIVE`。
+- **JWS 验签（`AppleJwsVerifier`，零第三方依赖，用 `node:crypto`）**：校验 compact JWS `alg === 'ES256'`、`x5c` 证书链有效期（60s 时钟容差）、ES256 P-1363 签名与逐级签发关系；配置了 `APPLE_ROOT_CA_PEM` / `APPLE_ROOT_CA_PATH`（如 Apple 官方 **Apple Root CA - G3** PEM）时钉扎根证书（支持 `x5c` 不含根证书的链），并校验 `bundleId`、环境（`Sandbox` / `Production`；`Xcode` 仅非生产允许）与生产交易 `appAppleId`（若配置 `APPLE_APP_APPLE_ID`）。生产环境开启 IAP 时未配根证书 / `APPLE_BUNDLE_ID` / 非空映射会直接启动失败（fail-fast）；显式 `APPLE_IAP_ENABLED=false` 时接口返回 503 `APPLE_IAP_DISABLED`。
+- **绑定与防滥用（`appAccountToken`）**：iOS 购买时通过 StoreKit 选项传 `.appAccountToken(UUID(uuidString: tenantId)!)`。服务端发现收据 `appAccountToken` 非空且不等于当前 `:tenantId` → 422 `APPLE_APP_ACCOUNT_TOKEN_MISMATCH`。一条 `originalTransactionId` 链全局唯一绑定一个租户：若已被其它租户绑定且当前仍授予付费权益（active / grace_period 未到期）→ **409 `APPLE_SUBSCRIPTION_BOUND_TO_OTHER_TENANT`**；只有已过期/已撤销不再授予权益的链才允许被新租户接管（旧租户套餐与审计同步重算）。
+- **本地状态机**：`apple_subscriptions` 表（每条订阅链一行，`original_transaction_id` 唯一）记录 `active / grace_period / billing_retry / expired / revoked`、到期时间、宽限截止时间、`autoRenewStatus`、`signedDate` 等。`grantsAccess` 按当前时钟判定：`active` 看 `expiresAt`，`grace_period` 看 `gracePeriodExpiresAt ?? expiresAt`，`billing_retry / expired / revoked` 不授予付费权益。通知去重表 `apple_subscription_notifications` 以 `notificationUUID` 为主键，订阅状态变更、套餐重算、通知去重记录与审计**同一事务提交**。
+- **套餐联动与 `planSource`**：`tenants.plan_source` 区分 `default` / `manual` / `apple_iap`。后台 `PUT /admin/tenants/:id/plan` 手动改套餐会把来源置为 `manual`，此后 Apple 过期/退款/欠费只更新订阅表，**绝不覆盖手动套餐**（管理台租户详情有来源徽章与提示）。非 `manual` 时：存在有效 Apple 订阅则取最高档有效套餐设为 `plan` 且 `planSource = 'apple_iap'`（如 `max` 过期回落到仍有效的 `pro`）；全部失效且 `planSource === 'apple_iap'` 时回落 `free` 并把 `planSource` 重置为 `default`。**降级只改权益限额，不删除或截断任何业务数据、文件与用量账本**（沿用 P1「可读可删不可新增」语义）。套餐来源/订阅变化写 `tenant.plan_changed`（`data.source` / `data.trigger` 区分来源）与 `tenant.subscription_updated` 审计。
+- **通知时序与重投**：`signedDate` 单调递增新鲜度守卫防止乱序旧通知/重放旧收据回滚状态（过期/退款后的旧收据重放会被拒），`audit_events.actor_type` 新增 `'system'` 记录后台自动触发。首购未知 `originalTransactionId` 的通知（客户端 `/sync` 尚未落库时到达）在 `signedDate` 起 **24h 内返回 HTTP 503 `APPLE_UNKNOWN_SUBSCRIPTION_RETRY` 且不写去重表**，让 Apple 自动重投；超过 24h 仍未见则写 `result = 'unknown_acked'` 后 ACK 200。`TEST` 通知无交易载荷，直接记录去重并 ACK。
+- **定时对账（`BillingReconciliationService`）**：每小时第 17 分执行（`waitForCompletion: true`），可用 `BILLING_RECONCILIATION_ENABLED=false` 关闭。① 本地到期回扫：把 `planSource = 'apple_iap'` 但所有订阅按当前时钟都不再有效的租户回落到 `free`；② 配置了 App Store Server API 凭据 `APPLE_ASC_ISSUER_ID` / `APPLE_ASC_KEY_ID` / `APPLE_ASC_PRIVATE_KEY(_PATH)`（**App Store Connect → 用户与访问 → 集成 → App 内购买项目密钥**，与 SIWA 撤回的 `APPLE_KEY_ID`/`APPLE_PRIVATE_KEY` 相互独立）时，本地签名 ES256 JWT（`aud=appstoreconnect-v1`、`bid`）调用 `Get All Subscription Statuses` 拉取 Apple 权威状态（含 1 active / 2 expired / 3 billing_retry / 4 grace_period / 5 revoked），返回的交易与续期 JWS 仍走完整本地验签；沙盒购买在正式 host 返回 404 且未限定 `APPLE_ENVIRONMENT` 时自动换沙盒 host 重试一次；单笔失败只记 warn 并轮转 `lastVerifiedAt` 继续下一笔。客户端 `sync` 在 Server API 可用时也会顺带做权威状态复核，接口失败仅回退本地 JWS 不阻断用户。
+
+iOS 端接入步骤（StoreKit 2）：
+
+1. 在后台建租户拿到 `tenantId` 后购买：传入 `purchaseOptions: [.appAccountToken(UUID(uuidString: tenantId)!)]`。
+2. 购买成功及监听 `Transaction.updates` 收到交易时，取 `transaction.jwsRepresentation`（compact JWS，**不要**把 `jsonRepresentation` 自行 base64）POST 到 `/api/v1/tenants/{tenantId}/billing/apple/sync`（body `{ "receipt": jws }`），后端确认后再 `await transaction.finish()`。前端直接复用响应里的 `plan` 或重新拉取 `GET /tenants/{tenantId}/usage` 刷新权益 UI。
+3. 「恢复购买」按钮：先 `try await AppStore.sync()`，遍历 `Transaction.currentEntitlements` 逐条把 `jwsRepresentation` 调 `/apple/restore`（或 `/apple/sync`）；返回 `restored: false` 时提示当前无有效订阅。
+4. 在 App Store Connect → App 信息 → **服务器通知** 中把生产与沙盒 URL 都填为 `https://<api-domain>/api/v1/billing/apple/notifications`（沙盒与正式环境可用同一地址，JWS 内 `environment` 会自动区分）。管理订阅跳 `AppStore.showManageSubscriptions(in:)` 或系统订阅页。注销账号前 iOS 端可提示有生效订阅的用户去苹果设置取消续费（后端注销不阻塞，符合 App Store 5.1.1(v)）。
 
 **示例资源（租户域，路径带租户）**
 
@@ -226,6 +257,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 租户数据隔离：路径必须带 `/tenants/:tenantId`，`TenantGuard` 校验 active membership + active tenant；repository 层再按 `tenant_id` 过滤；跨租户 404。
 - 审计与最后 owner 保护：`audit_events` 与业务变更同事务；并发降级/移除 owner 不会出现 0 个 owner。
 - 权益与配额：套餐 + 配额覆写 + 用量账本三张表；`EntitlementService.assertAllowed` 统一抛 `403 QUOTA_EXCEEDED`；降级不删数据、可读可删不可新增。
+- Apple 内购订阅（IAP）：StoreKit 2 JWS 本地证书链验签 + 根证书钉扎，`appAccountToken` 绑定租户、防跨租户抢绑；同步 / 恢复 / ASSN V2 通知 / 每小时对账共用一套状态机与套餐重算逻辑；`planSource` 保护管理员手动套餐不被 Apple 过期覆盖；退款/过期降级保留业务数据。
 - 空间服务（P2）：租户文件按 `purpose` 分类、软删释放配额、私有文件签名 URL / 公开文件 DB 校验、上传超配额 413、outbox 异步删对象、每日重算修复。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额在调用前判定；每次调用写事件 + 原子累加 feature/租户合计两类计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
@@ -263,7 +295,7 @@ createdb nest_svelte_starter_test
 TEST_DATABASE_URL=postgres://<user>@localhost:5432/nest_svelte_starter_test pnpm --filter api test:e2e
 ```
 
-- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members,entitlements}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖；`members` 与 `files` 直接插 user 并用 `TokenService.issue()` 签发 token 以绕过 SIWA 的 10 次/分钟限流；`files` 用 100 字节的 `storageBytes` 覆写验证超配额 413、删除释放、签名 URL 过期 403、跨租户 404 与重算修复）。
+- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members,entitlements,ai,account,billing}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 或直接用 `TokenService.issue()` 签发 token 绕过 SIWA 10 次/分钟限流；`files` 验证配额 413/签名 URL/重算；`billing` 用 `test/helpers/apple-test-jws.ts` 运行时通过 openssl 生成临时 Root→Intermediate→Leaf 证书链签发真实 ES256 JWS，测试根证书通过 `APPLE_ROOT_CA_PEM` 注入做钉扎验证，仓库不落任何测试私钥）。
 - Web 单元测试位于 `apps/web/src/**/*.spec.ts`。
 
 ## 生产部署（推荐：Cloudflare + 单台 ECS）

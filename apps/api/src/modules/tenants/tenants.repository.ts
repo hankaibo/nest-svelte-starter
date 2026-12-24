@@ -10,14 +10,19 @@ import {
   type TenantRow,
 } from '@core/database/schema/index.js';
 import {
+  PLAN_SOURCE_VALUES,
   TENANT_ROLE_VALUES,
   type MyTenant,
+  type PlanSource,
   type TenantMember,
   type TenantRole,
 } from '@starter/contracts';
 
 export const asTenantRole = (value: string): TenantRole =>
   TENANT_ROLE_VALUES.includes(value as TenantRole) ? (value as TenantRole) : 'member';
+
+export const asPlanSource = (value: string): PlanSource =>
+  PLAN_SOURCE_VALUES.includes(value as PlanSource) ? (value as PlanSource) : 'default';
 
 export interface TenantMemberRow {
   membership: MembershipRow;
@@ -82,11 +87,7 @@ export class TenantsRepository {
       .from(memberships)
       .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
       .where(
-        and(
-          eq(memberships.userId, userId),
-          eq(memberships.status, 'active'),
-          eq(tenants.status, 'active'),
-        ),
+        and(eq(memberships.userId, userId), eq(memberships.status, 'active'), eq(tenants.status, 'active')),
       )
       .orderBy(asc(tenants.name));
     return rows.map((row) => ({

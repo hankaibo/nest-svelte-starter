@@ -24,6 +24,7 @@ export function formatDurationMs(ms: number): string {
 }
 
 export function describeActor(actorType: string, actorId: string | null): string {
+	if (actorType === 'system') return '系统自动';
 	const short = shortId(actorId);
 	return actorType === 'platform_admin' ? `管理员 ${short}` : `用户 ${short}`;
 }

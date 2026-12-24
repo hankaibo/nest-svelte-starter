@@ -22,6 +22,14 @@ process.env.AUTH_REFRESH_TOKEN_ABSOLUTE_TTL = '90d';
 process.env.ADMIN_JWT_SECRET = 'e2e-admin-secret-that-is-longer-than-32-bytes!!!';
 process.env.ADMIN_JWT_TTL = '2h';
 process.env.APPLE_CLIENT_IDS = 'cn.mypandora.danna.test';
+process.env.APPLE_IAP_ENABLED = 'true';
+process.env.APPLE_BUNDLE_ID = 'cn.mypandora.danna.test';
+process.env.APPLE_PRODUCT_PLAN_MAP = JSON.stringify({
+  'cn.mypandora.danna.pro.monthly': 'pro',
+  'cn.mypandora.danna.pro.yearly': 'pro',
+  'cn.mypandora.danna.max.yearly': 'max',
+});
+process.env.BILLING_RECONCILIATION_ENABLED = 'false';
 process.env.STORAGE_LOCAL_DIR = mkdtempSync(join(tmpdir(), 'starter-uploads-'));
 process.env.STORAGE_PUBLIC_BASE_URL = 'http://localhost:4100/api/v1/files';
 process.env.FILE_SIGNING_SECRET = 'e2e-file-signing-secret-that-is-longer-than-32-bytes';

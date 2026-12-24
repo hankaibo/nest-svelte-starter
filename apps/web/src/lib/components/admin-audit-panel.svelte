@@ -29,7 +29,7 @@
 	let auditError = $state('');
 	let actionInput = $state('');
 	let activeAction = $state('');
-	let actorFilter = $state<'' | 'user' | 'platform_admin'>('');
+	let actorFilter = $state<'' | 'user' | 'platform_admin' | 'system'>('');
 
 	let events = $state<AdminEventsOverview | null>(null);
 	let eventsLoading = $state(true);
@@ -127,6 +127,7 @@
 						<option value="">全部操作者</option>
 						<option value="user">租户用户</option>
 						<option value="platform_admin">平台管理员</option>
+						<option value="system">系统自动</option>
 					</select>
 					<Button
 						type="button"

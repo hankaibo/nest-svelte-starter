@@ -50,13 +50,13 @@ export class AdminEntitlementsService {
         });
       }
       if (tenant.plan === plan.code) return toTenant(tenant);
-      const updated = await this.repository.setTenantPlan(tx, tenantId, plan.code);
+      const updated = await this.repository.setTenantPlan(tx, tenantId, plan.code, 'manual');
       await audit(tx, {
         tenantId,
         actorId: adminId,
         actorType: 'platform_admin',
         action: 'tenant.plan_changed',
-        data: { from: tenant.plan, to: plan.code },
+        data: { from: tenant.plan, to: plan.code, source: 'manual' },
       });
       return toTenant(updated!);
     });

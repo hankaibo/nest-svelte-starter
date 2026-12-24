@@ -14,6 +14,8 @@ describe('iOS SaaS scaffold schema', () => {
       'ai_providers',
       'ai_usage_counters',
       'ai_usage_events',
+      'apple_subscription_notifications',
+      'apple_subscriptions',
       'audit_events',
       'files',
       'memberships',
@@ -127,7 +129,11 @@ describe('iOS SaaS scaffold schema', () => {
       'errorCode',
       'createdAt',
     ]);
-    expect(Object.keys(getTableColumns(schema.tenantUsage))).toEqual(['tenantId', 'storageBytes', 'updatedAt']);
+    expect(Object.keys(getTableColumns(schema.tenantUsage))).toEqual([
+      'tenantId',
+      'storageBytes',
+      'updatedAt',
+    ]);
     expect(Object.keys(getTableColumns(schema.aiUsageCounters))).toEqual([
       'tenantId',
       'period',
@@ -156,6 +162,9 @@ describe('iOS SaaS scaffold schema', () => {
       (fk) => fk.getName() === 'tenants_plan_plans_code_fk',
     );
     expect(tenantPlan).toBeDefined();
+    expect(Object.keys(getTableColumns(schema.tenants))).toContain('planSource');
+    expect(Object.keys(getTableColumns(schema.appleSubscriptions))).toContain('originalTransactionId');
+    expect(Object.keys(getTableColumns(schema.appleSubscriptionNotifications))).toContain('notificationUuid');
   });
 
   it('allows a user to belong to several tenants and unique Apple subjects', () => {
@@ -164,7 +173,9 @@ describe('iOS SaaS scaffold schema', () => {
       (index) => index.config.name === 'memberships_one_active_per_user_idx',
     );
     expect(singleTenantIndex).toBeUndefined();
-    const tenantUserIndex = memberships.indexes.find((index) => index.config.name === 'memberships_tenant_user_idx');
+    const tenantUserIndex = memberships.indexes.find(
+      (index) => index.config.name === 'memberships_tenant_user_idx',
+    );
     expect(tenantUserIndex?.config.unique).toBe(true);
 
     const identities = getTableConfig(schema.userIdentities);

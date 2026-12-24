@@ -21,6 +21,7 @@ import { AdminInsightsModule } from '@modules/admin-insights/admin-insights.modu
 import { AdminManagementModule } from '@modules/admin-management/admin-management.module.js';
 import { AiGatewayModule } from '@modules/ai/ai.module.js';
 import { AuditModule } from '@modules/audit/audit.module.js';
+import { BillingModule } from '@modules/billing/billing.module.js';
 import { EntitlementsModule } from '@modules/entitlements/entitlements.module.js';
 import { FilesModule } from '@modules/files/files.module.js';
 import { PlatformAdminModule } from '@modules/platform-admin/platform-admin.module.js';
@@ -104,6 +105,7 @@ import { TenantsModule } from '@modules/tenants/tenants.module.js';
     AdminManagementModule,
     AdminInsightsModule,
     EntitlementsModule,
+    BillingModule,
     AiGatewayModule,
     FilesModule,
     AccountModule,

@@ -50,6 +50,7 @@ describe('adminApi', () => {
 			slug: 'demo',
 			status: 'active',
 			plan: 'pro',
+			planSource: 'manual',
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-01T00:00:00.000Z',
 			members: []
@@ -106,6 +107,7 @@ describe('adminApi', () => {
 			slug: 'demo',
 			status: 'disabled',
 			plan: 'pro',
+			planSource: 'manual',
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-02T00:00:00.000Z'
 		};
@@ -173,6 +175,7 @@ describe('adminApi', () => {
 			slug: 'demo',
 			status: 'active',
 			plan: 'pro',
+			planSource: 'manual',
 			createdAt: '2026-01-01T00:00:00.000Z',
 			updatedAt: '2026-01-02T00:00:00.000Z'
 		};

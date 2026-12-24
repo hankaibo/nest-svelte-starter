@@ -393,6 +393,13 @@
 							{#if detail}
 								<span class="font-mono text-xs">{detail.slug}</span>
 								<Badge variant="outline">{detail.plan}</Badge>
+								<Badge variant="secondary">
+									{detail.planSource === 'apple_iap'
+										? '苹果订阅'
+										: detail.planSource === 'manual'
+											? '手动套餐'
+											: '默认套餐'}
+								</Badge>
 								<Badge variant={detail.status === 'active' ? 'default' : 'destructive'}>
 									{detail.status === 'active' ? '正常' : '已禁用'}
 								</Badge>
@@ -514,6 +521,10 @@
 										保存套餐
 									</Button>
 								</form>
+								<p class="text-xs text-muted-foreground">
+									手动改套餐会标记为「手动套餐」，Apple 订阅过期/退款只回退由 Apple
+									开通的套餐，不会覆盖手动设置。
+								</p>
 							</section>
 
 							<section class="flex flex-col gap-3">

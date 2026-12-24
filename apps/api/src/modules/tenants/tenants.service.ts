@@ -1,12 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
-import type { CreateTenantInput, MyTenant, Tenant, TenantMember, UpdateTenantInput } from '@starter/contracts';
+import type {
+  CreateTenantInput,
+  MyTenant,
+  Tenant,
+  TenantMember,
+  UpdateTenantInput,
+} from '@starter/contracts';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
 import type { TenantRow } from '@core/database/schema/index.js';
 import { audit } from '@modules/audit/audit.js';
 import type { Membership } from './membership.js';
-import { TenantsRepository, asTenantRole, toTenantMember } from './tenants.repository.js';
+import { TenantsRepository, asPlanSource, asTenantRole, toTenantMember } from './tenants.repository.js';
 
 export const toTenant = (row: TenantRow): Tenant => ({
   id: row.id,
@@ -14,6 +20,7 @@ export const toTenant = (row: TenantRow): Tenant => ({
   slug: row.slug,
   status: row.status === 'disabled' ? 'disabled' : 'active',
   plan: row.plan,
+  planSource: asPlanSource(row.planSource),
   createdAt: row.createdAt.toISOString(),
   updatedAt: row.updatedAt.toISOString(),
 });

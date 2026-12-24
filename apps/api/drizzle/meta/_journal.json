@@ -43,6 +43,13 @@
       "when": 1798103176126,
       "tag": "0005_late_quicksilver",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798117994418,
+      "tag": "0006_soft_war_machine",
+      "breakpoints": true
     }
   ]
 }

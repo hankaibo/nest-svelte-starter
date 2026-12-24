@@ -1,4 +1,5 @@
-import { createHash, createPrivateKey } from 'node:crypto';
+import { createHash, createPrivateKey, X509Certificate } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
 const PLACEHOLDER_SECRET_PATTERN = /change-me|replace|example|secret/i;
@@ -67,6 +68,18 @@ const envSchema = z.object({
   APPLE_CLIENT_IDS: z.string().trim().optional(),
   APPLE_TEAM_ID: z.string().trim().optional(),
   APPLE_KEY_ID: z.string().trim().optional(),
+  APPLE_IAP_ENABLED: booleanFromEnv,
+  APPLE_BUNDLE_ID: z.string().trim().min(1).optional(),
+  APPLE_APP_APPLE_ID: z.string().trim().optional(),
+  APPLE_ENVIRONMENT: z.enum(['production', 'sandbox']).optional(),
+  APPLE_ROOT_CA_PEM: z.string().optional(),
+  APPLE_ROOT_CA_PATH: z.string().trim().min(1).optional(),
+  APPLE_PRODUCT_PLAN_MAP: z.string().trim().optional(),
+  APPLE_ASC_ISSUER_ID: z.string().trim().min(1).optional(),
+  APPLE_ASC_KEY_ID: z.string().trim().min(1).optional(),
+  APPLE_ASC_PRIVATE_KEY: z.string().optional(),
+  APPLE_ASC_PRIVATE_KEY_PATH: z.string().trim().min(1).optional(),
+  BILLING_RECONCILIATION_ENABLED: booleanFromEnv,
   /** PKCS#8 PEM private key (Sign in with Apple key); literal `\n` escapes are accepted. */
   APPLE_PRIVATE_KEY: z.string().optional(),
   STORAGE_DRIVER: z.enum(['local', 'oss']).default('local'),
@@ -87,6 +100,59 @@ const envSchema = z.object({
   OUTBOX_DEAD_LETTER_RETENTION_DAYS: portFromEnv(30),
   WEB_PORT: portFromEnv(5180).optional(),
 });
+
+const productPlanMapSchema = z.record(z.string().trim().min(1), z.string().trim().min(1));
+
+/** Parses `APPLE_PRODUCT_PLAN_MAP` JSON: `{ "<productId>": "<planCode>" }`. */
+export function parseProductPlanMap(raw: string | undefined): Record<string, string> {
+  const trimmed = raw?.trim();
+  if (!trimmed) return {};
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(trimmed);
+  } catch {
+    throw new Error('APPLE_PRODUCT_PLAN_MAP must be valid JSON');
+  }
+  const parsed = productPlanMapSchema.safeParse(decoded);
+  if (!parsed.success) {
+    throw new Error('APPLE_PRODUCT_PLAN_MAP must be an object of non-empty string plan codes');
+  }
+  return Object.fromEntries(
+    Object.entries(parsed.data).map(([productId, plan]) => [productId.trim(), plan.trim()]),
+  );
+}
+
+function readOptionalFile(path: string | undefined, label: string): string | null {
+  if (!path?.trim()) return null;
+  try {
+    return readFileSync(path.trim(), 'utf8');
+  } catch {
+    throw new Error(`${label} file could not be read: ${path.trim()}`);
+  }
+}
+
+/** Accepts a PEM block or base64-encoded DER certificate string. */
+function normalizeCertificatePem(raw: string): string {
+  const trimmed = raw.replace(/\\n/g, '\n').trim();
+  if (trimmed.includes('-----BEGIN CERTIFICATE-----')) return trimmed;
+  const der = Buffer.from(trimmed.replace(/\s+/g, ''), 'base64');
+  if (der.length === 0) return trimmed;
+  const b64 = der.toString('base64');
+  const lines = b64.match(/.{1,64}/g) ?? [];
+  return `-----BEGIN CERTIFICATE-----\n${lines.join('\n')}\n-----END CERTIFICATE-----\n`;
+}
+
+function resolveAppleRootPem(value: z.infer<typeof envSchema>): string | null {
+  if (value.APPLE_ROOT_CA_PEM?.trim()) return normalizeCertificatePem(value.APPLE_ROOT_CA_PEM);
+  const fromFile = readOptionalFile(value.APPLE_ROOT_CA_PATH, 'APPLE_ROOT_CA_PATH');
+  return fromFile ? normalizeCertificatePem(fromFile) : null;
+}
+
+function resolveAscPrivateKeyPem(value: z.infer<typeof envSchema>): string | null {
+  if (value.APPLE_ASC_PRIVATE_KEY?.trim()) return value.APPLE_ASC_PRIVATE_KEY.replace(/\\n/g, '\n').trim();
+  const fromFile = readOptionalFile(value.APPLE_ASC_PRIVATE_KEY_PATH, 'APPLE_ASC_PRIVATE_KEY_PATH');
+  return fromFile ? fromFile.trim() : null;
+}
 
 function formatIssues(issues: z.ZodIssue[]): string {
   return issues
@@ -200,6 +266,43 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
       throw new Error(`Missing OSS config: ${missing.join(', ')}`);
     }
   }
+
+  const productPlanMap = parseProductPlanMap(value.APPLE_PRODUCT_PLAN_MAP);
+  const appleRootPem = resolveAppleRootPem(value);
+  if (appleRootPem) {
+    try {
+      new X509Certificate(appleRootPem);
+    } catch {
+      throw new Error('APPLE_ROOT_CA_PEM / APPLE_ROOT_CA_PATH must be a valid X.509 certificate');
+    }
+  }
+  const ascPrivateKeyPem = resolveAscPrivateKeyPem(value);
+  const ascFields = [value.APPLE_ASC_ISSUER_ID ?? '', value.APPLE_ASC_KEY_ID ?? '', ascPrivateKeyPem ?? ''];
+  if (ascFields.some(Boolean) && !ascFields.every(Boolean)) {
+    throw new Error(
+      'APPLE_ASC_ISSUER_ID, APPLE_ASC_KEY_ID and APPLE_ASC_PRIVATE_KEY(_PATH) must all be set together',
+    );
+  }
+  if (ascPrivateKeyPem) {
+    try {
+      createPrivateKey(ascPrivateKeyPem);
+    } catch {
+      throw new Error('APPLE_ASC_PRIVATE_KEY must be a valid PKCS#8 PEM private key');
+    }
+  }
+  if (value.NODE_ENV === 'production' && (value.APPLE_IAP_ENABLED ?? true)) {
+    if (!appleRootPem) {
+      throw new Error(
+        'APPLE_ROOT_CA_PEM or APPLE_ROOT_CA_PATH is required in production when Apple IAP is enabled',
+      );
+    }
+    if (!value.APPLE_BUNDLE_ID?.trim()) {
+      throw new Error('APPLE_BUNDLE_ID is required in production when Apple IAP is enabled');
+    }
+    if (Object.keys(productPlanMap).length === 0) {
+      throw new Error('APPLE_PRODUCT_PLAN_MAP must map at least one Apple productId to a plan in production');
+    }
+  }
   return value;
 }
 
@@ -248,6 +351,8 @@ export function loadAppConfig() {
   const aiEncryptionKey = env.AI_KEY_ENCRYPTION_SECRET?.trim()
     ? parseAiKeyEncryptionSecret(env.AI_KEY_ENCRYPTION_SECRET)
     : createHash('sha256').update(`${env.AUTH_JWT_SECRET}:ai-key-encryption`).digest();
+  const ascPrivateKeyPem = resolveAscPrivateKeyPem(env);
+  const appleRootPem = resolveAppleRootPem(env);
 
   return {
     nodeEnv: env.NODE_ENV,
@@ -282,6 +387,25 @@ export function loadAppConfig() {
               teamId: env.APPLE_TEAM_ID.trim(),
               keyId: env.APPLE_KEY_ID.trim(),
               privateKeyPem: env.APPLE_PRIVATE_KEY.trim().replace(/\\n/g, '\n'),
+            }
+          : null,
+    },
+    billing: {
+      enabled: env.APPLE_IAP_ENABLED ?? true,
+      strict: env.NODE_ENV === 'production',
+      bundleId: env.APPLE_BUNDLE_ID?.trim() || null,
+      appAppleId: env.APPLE_APP_APPLE_ID?.trim() || null,
+      expectedEnvironment: env.APPLE_ENVIRONMENT ?? null,
+      rootPem: appleRootPem,
+      productPlanMap: parseProductPlanMap(env.APPLE_PRODUCT_PLAN_MAP),
+      reconciliationEnabled: env.BILLING_RECONCILIATION_ENABLED ?? env.NODE_ENV !== 'test',
+      api:
+        env.APPLE_ASC_ISSUER_ID && env.APPLE_ASC_KEY_ID && ascPrivateKeyPem
+          ? {
+              issuerId: env.APPLE_ASC_ISSUER_ID,
+              keyId: env.APPLE_ASC_KEY_ID,
+              privateKeyPem: ascPrivateKeyPem,
+              environment: env.APPLE_ENVIRONMENT ?? 'production',
             }
           : null,
     },
