@@ -7,7 +7,6 @@
 	import { CONSOLE_PLACEHOLDER_SECTIONS } from '#lib/admin-console-sections.js';
 	import type { HealthResult } from '#lib/api/types.js';
 	import { adminApi } from '#lib/api/admin.js';
-	import { onMount } from 'svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
@@ -19,27 +18,38 @@
 
 	$effect(() => {
 		if (!auth.loading && !auth.user) {
-			void goto(resolve('/(admin-auth)/login') + '?redirect=/dashboard', { replaceState: true });
+			void goto(resolve('/(admin-auth)/login'), { replaceState: true });
 		}
 	});
 
-	onMount(function () {
-		if (auth.loading) {
+	// Load platform health once the admin session is known; re-runs if the session changes.
+	$effect(() => {
+		if (auth.loading || !auth.user) {
 			return;
 		}
 		healthLoading = true;
+		let cancelled = false;
 		adminApi
 			.health()
 			.then((result) => {
-				health = result;
-				healthError = '';
+				if (!cancelled) {
+					health = result;
+					healthError = '';
+				}
 			})
 			.catch(() => {
-				healthError = '健康检查失败';
+				if (!cancelled) {
+					healthError = '健康检查失败';
+				}
 			})
 			.finally(() => {
-				healthLoading = false;
+				if (!cancelled) {
+					healthLoading = false;
+				}
 			});
+		return () => {
+			cancelled = true;
+		};
 	});
 </script>
 

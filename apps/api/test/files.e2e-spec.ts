@@ -98,6 +98,20 @@ describe('files and avatar (e2e)', () => {
       .set('Authorization', `Bearer ${accessToken}`)
       .attach('file', Buffer.from('not a png'), { filename: 'spoof.png', contentType: 'image/png' });
     expect(spoofed.status).toBe(415);
+
+    const gif = Buffer.concat([Buffer.from('GIF89a', 'ascii'), Buffer.alloc(20, 0x00)]);
+    const gifUpload = await request(app.getHttpServer())
+      .post('/api/v1/files')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .attach('file', gif, { filename: 'real.gif', contentType: 'image/gif' });
+    expect(gifUpload.status).toBe(415);
+
+    const pdf = Buffer.concat([Buffer.from('%PDF-1.4', 'ascii'), Buffer.alloc(20, 0x00)]);
+    const pdfUpload = await request(app.getHttpServer())
+      .post('/api/v1/files')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .attach('file', pdf, { filename: 'real.pdf', contentType: 'application/pdf' });
+    expect(pdfUpload.status).toBe(415);
   });
 
   it('uploads, reads and removes the tenant user avatar', async () => {

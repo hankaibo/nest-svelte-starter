@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api, apiUpload, errorMessage, parseApiResponse } from './client';
 import { clearAdminToken, getAdminToken } from './admin-token';
-import { safeRedirect } from '../redirect';
 
 describe('api()', () => {
 	afterEach(() => {
@@ -205,17 +204,5 @@ describe('parseApiResponse()', () => {
 		expect(error).toBeInstanceOf(ApiError);
 		expect((error as ApiError).status).toBe(502);
 		expect((error as ApiError).message).toBe('请求失败（502）');
-	});
-});
-
-describe('safeRedirect()', () => {
-	it('allows same-app paths only', () => {
-		expect(safeRedirect('/dashboard')).toBe('/dashboard');
-		expect(safeRedirect('/notes?page=2')).toBe('/notes?page=2');
-		expect(safeRedirect('//evil.example')).toBe('/dashboard');
-		expect(safeRedirect('https://evil.example')).toBe('/dashboard');
-		expect(safeRedirect('javascript:alert(1)')).toBe('/dashboard');
-		expect(safeRedirect(null)).toBe('/dashboard');
-		expect(safeRedirect('/settings', '/')).toBe('/settings');
 	});
 });

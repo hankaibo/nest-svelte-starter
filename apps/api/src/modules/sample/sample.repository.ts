@@ -62,9 +62,12 @@ export class SampleRepository {
     id: string,
     patch: UpdateSampleItemInput,
   ): Promise<SampleItemRow | null> {
-    const values: Partial<typeof sampleItems.$inferInsert> = { updatedAt: new Date() };
+    const values: Partial<typeof sampleItems.$inferInsert> = {};
     if (patch.title !== undefined) values.title = patch.title;
     if (patch.content !== undefined) values.content = patch.content;
+    if (patch.title !== undefined || patch.content !== undefined) {
+      values.updatedAt = new Date();
+    }
     const [row] = await this.db
       .update(sampleItems)
       .set(values)

@@ -133,7 +133,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 
 ## 已实现的功能要点
 
-- 双认证域隔离：tenant token 在 `/admin/*` 返回 401；admin token 访问 tenant 接口返回 403/404（无跨域）。
+- 双认证域隔离：tenant token 在 `/admin/*` 返回 401；admin token（不同密钥/iss/aud）访问 tenant 接口同样返回 401（无跨域）。
 - 租户数据隔离：repository 层按 `tenant_id` 过滤；越权 404；禁用 tenant/user 时刷新令牌家族立即失效。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情 → 启停（tenant/user status patch）→ 平台健康卡片；管理能力通过 Bearer token 传递，不依赖 cookie。
