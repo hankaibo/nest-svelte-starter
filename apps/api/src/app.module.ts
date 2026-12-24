@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
+import { AuthenticationModule } from '@nestjs/authentication';
+import { AuthorizationModule } from '@nestjs/authorization';
 import { OutboxModule, OutboxStorage } from '@nestjs/outbox';
 import { PostgresOutboxStore, fromDrizzle } from '@nestjs/outbox/postgres';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
@@ -14,7 +16,12 @@ import { StorageModule } from '@core/storage/storage.module.js';
 import { OutboxMaintenanceService } from '@core/outbox/outbox-maintenance.service.js';
 import type { DrizzleDb } from '@core/database/database.js';
 import { HealthModule } from '@core/health/health.module.js';
+import { AdminManagementModule } from '@modules/admin-management/admin-management.module.js';
 import { FilesModule } from '@modules/files/files.module.js';
+import { PlatformAdminModule } from '@modules/platform-admin/platform-admin.module.js';
+import { SampleModule } from '@modules/sample/sample.module.js';
+import { TenantAuthModule } from '@modules/tenant-auth/tenant-auth.module.js';
+import { TenantsModule } from '@modules/tenants/tenants.module.js';
 
 @Module({
   imports: [
@@ -40,7 +47,6 @@ import { FilesModule } from '@modules/files/files.module.js';
                 'res.headers["set-cookie"]',
                 'req.body.password',
                 'req.body.refreshToken',
-                'req.body.token',
                 'req.body.identityToken',
               ],
               censor: '[redacted]',
@@ -66,6 +72,30 @@ import { FilesModule } from '@modules/files/files.module.js';
 
     ScheduleModule.forRoot(),
 
+    AuthenticationModule.forRootAsync({
+      inject: [ConfigService],
+      globalGuard: false,
+      useFactory: (configService: ConfigService<{ app: AppConfig }, true>) => ({
+        accessToken: {
+          key: configService.get('app.auth.jwtSecret', { infer: true }),
+          issuer: configService.get('app.auth.jwtIssuer', { infer: true }),
+          audience: configService.get('app.auth.jwtAudience', { infer: true }),
+          ttl: configService.get('app.auth.accessTokenTtl', { infer: true }),
+        },
+        refreshToken: {
+          ttl: configService.get('app.auth.refreshTokenTtl', { infer: true }),
+          absoluteTtl: configService.get('app.auth.refreshTokenAbsoluteTtl', { infer: true }),
+        },
+      }),
+    }),
+
+    AuthorizationModule.forRoot({ globalGuard: false }),
+
+    PlatformAdminModule,
+    TenantAuthModule,
+    TenantsModule,
+    SampleModule,
+    AdminManagementModule,
     FilesModule,
     HealthModule,
   ],

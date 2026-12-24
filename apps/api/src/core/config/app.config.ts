@@ -18,6 +18,18 @@ const portFromEnv = (fallback: number) =>
     return value;
   }, z.number().int().min(0).max(65535));
 
+const secretSchema = (name: string) =>
+  z
+    .string()
+    .min(32, `${name} must be at least 32 bytes`)
+    .refine((value) => Buffer.byteLength(value, 'utf8') >= 32, `${name} must be at least 32 bytes`);
+
+const stringList = (value: string | undefined): string[] =>
+  (value ?? '')
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   APP_NAME: z.string().trim().min(1).default('nest-svelte-starter'),
@@ -30,22 +42,15 @@ const envSchema = z.object({
   DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
   DATABASE_MAX_CONNECTIONS: portFromEnv(10),
   DATABASE_LOGGING: booleanFromEnv,
-  AUTH_JWT_SECRET: z
-    .string()
-    .min(32, 'AUTH_JWT_SECRET must be at least 32 bytes')
-    .refine((value) => Buffer.byteLength(value, 'utf8') >= 32, 'AUTH_JWT_SECRET must be at least 32 bytes'),
+  AUTH_JWT_SECRET: secretSchema('AUTH_JWT_SECRET'),
   AUTH_JWT_ISSUER: z.string().trim().min(1).default('nest-svelte-starter'),
-  AUTH_JWT_AUDIENCE: z.string().trim().min(1).default('web'),
-  AUTH_ACCESS_TOKEN_TTL: z.string().trim().min(1).default('15m'),
-  AUTH_REFRESH_TOKEN_TTL: z.string().trim().min(1).default('30d'),
+  AUTH_JWT_AUDIENCE: z.string().trim().min(1).default('ios'),
+  AUTH_ACCESS_TOKEN_TTL: z.string().trim().min(1).default('30m'),
+  AUTH_REFRESH_TOKEN_TTL: z.string().trim().min(1).default('90d'),
   AUTH_REFRESH_TOKEN_ABSOLUTE_TTL: z.string().trim().min(1).default('90d'),
-  AUTH_SESSION_ABSOLUTE_TTL: z.string().trim().min(1).default('14d'),
-  AUTH_SESSION_IDLE_TTL: z.string().trim().min(1).default('7d'),
-  AUTH_EMAIL_VERIFY_URL: z.string().trim().optional(),
-  AUTH_PASSWORD_RESET_URL: z.string().trim().optional(),
-  AUTH_MAGIC_LINK_URL: z.string().trim().optional(),
-  MAIL_FROM: z.string().trim().min(1).default('Nest Svelte Starter <no-reply@starter.local>'),
-  MAIL_SMTP_URL: z.string().trim().optional(),
+  ADMIN_JWT_SECRET: secretSchema('ADMIN_JWT_SECRET'),
+  ADMIN_JWT_TTL: z.string().trim().min(1).default('2h'),
+  APPLE_CLIENT_IDS: z.string().trim().optional(),
   STORAGE_DRIVER: z.enum(['local', 'oss']).default('local'),
   STORAGE_LOCAL_DIR: z.string().trim().min(1).default('uploads'),
   STORAGE_PUBLIC_BASE_URL: z.string().trim().optional(),
@@ -77,11 +82,18 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
   }
 
   const value = parsed.data;
-  if (value.NODE_ENV === 'production' && PLACEHOLDER_SECRET_PATTERN.test(value.AUTH_JWT_SECRET)) {
-    throw new Error('AUTH_JWT_SECRET still looks like a placeholder; set a real random secret in production');
+  if (value.NODE_ENV === 'production') {
+    for (const name of ['AUTH_JWT_SECRET', 'ADMIN_JWT_SECRET'] as const) {
+      if (PLACEHOLDER_SECRET_PATTERN.test(value[name])) {
+        throw new Error(`${name} still looks like a placeholder; set a real random secret in production`);
+      }
+    }
   }
-  if (value.NODE_ENV === 'production' && !value.MAIL_SMTP_URL?.trim()) {
-    throw new Error('MAIL_SMTP_URL is required in production');
+  if (value.ADMIN_JWT_SECRET === value.AUTH_JWT_SECRET) {
+    throw new Error('ADMIN_JWT_SECRET must be distinct from AUTH_JWT_SECRET');
+  }
+  if (value.NODE_ENV === 'production' && stringList(value.APPLE_CLIENT_IDS).length === 0) {
+    throw new Error('APPLE_CLIENT_IDS is required in production');
   }
   if (value.NODE_ENV === 'production' && !value.WEB_ORIGINS?.trim()) {
     throw new Error('WEB_ORIGINS is required in production');
@@ -105,10 +117,7 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
 }
 
 function parseOrigins(value: string | undefined, fallback: string): string[] {
-  const entries = (value ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const entries = stringList(value);
   if (entries.length === 0) {
     return [parseOrigin(fallback)];
   }
@@ -159,15 +168,13 @@ export function loadAppConfig() {
       accessTokenTtl: env.AUTH_ACCESS_TOKEN_TTL,
       refreshTokenTtl: env.AUTH_REFRESH_TOKEN_TTL,
       refreshTokenAbsoluteTtl: env.AUTH_REFRESH_TOKEN_ABSOLUTE_TTL,
-      sessionAbsoluteTtl: env.AUTH_SESSION_ABSOLUTE_TTL,
-      sessionIdleTtl: env.AUTH_SESSION_IDLE_TTL,
-      emailVerifyUrl: env.AUTH_EMAIL_VERIFY_URL ?? `${webOrigins[0]}/verify-email`,
-      passwordResetUrl: env.AUTH_PASSWORD_RESET_URL ?? `${webOrigins[0]}/reset-password`,
-      magicLinkUrl: env.AUTH_MAGIC_LINK_URL ?? `${webOrigins[0]}/magic-link`,
     },
-    mail: {
-      from: env.MAIL_FROM,
-      smtpUrl: env.MAIL_SMTP_URL?.trim() || null,
+    admin: {
+      jwtSecret: env.ADMIN_JWT_SECRET,
+      jwtTtl: env.ADMIN_JWT_TTL,
+    },
+    apple: {
+      clientIds: [...new Set(stringList(env.APPLE_CLIENT_IDS))],
     },
     storage: {
       driver: env.STORAGE_DRIVER,
