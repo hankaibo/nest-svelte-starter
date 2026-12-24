@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, ilike, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
 import {
@@ -14,10 +14,15 @@ import {
 } from '@core/database/schema/index.js';
 import type { AdminQuery } from '@starter/contracts';
 
+export interface AdminUserRow {
+  user: UserRow;
+  tenantCount: number;
+}
+
 export interface AdminUserDetailRow {
   user: UserRow;
-  membership: MembershipRow;
-  tenant: TenantRow;
+  tenantCount: number;
+  memberships: Array<{ membership: MembershipRow; tenant: TenantRow }>;
   identities: UserIdentityRow[];
 }
 
@@ -75,49 +80,61 @@ export class AdminManagementRepository {
     return row ?? null;
   }
 
-  async listUsers(query: AdminQuery): Promise<Array<{ user: UserRow; membership: MembershipRow; tenant: TenantRow }>> {
+  /** Users are listed once, independent of how many tenants they joined. */
+  async listUsers(query: AdminQuery): Promise<AdminUserRow[]> {
     const term = query.search?.trim();
     const pattern = term ? `%${escapeLike(term)}%` : undefined;
     const where = pattern ? ilike(users.displayName, pattern) : undefined;
-    return this.db
-      .select({ user: users, membership: memberships, tenant: tenants })
+    const rows = await this.db
+      .select()
       .from(users)
-      .innerJoin(memberships, and(eq(memberships.userId, users.id), eq(memberships.status, 'active')))
-      .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
       .where(where)
       .orderBy(desc(users.createdAt))
       .limit(query.limit)
       .offset((query.page - 1) * query.limit);
+    if (rows.length === 0) return [];
+
+    const counts = await this.db
+      .select({ userId: memberships.userId, count: sql<number>`count(*)::int` })
+      .from(memberships)
+      .where(
+        and(
+          inArray(
+            memberships.userId,
+            rows.map((row) => row.id),
+          ),
+          eq(memberships.status, 'active'),
+        ),
+      )
+      .groupBy(memberships.userId);
+    const countByUser = new Map(counts.map((row) => [row.userId, row.count]));
+    return rows.map((user) => ({ user, tenantCount: countByUser.get(user.id) ?? 0 }));
   }
 
   async countUsers(query: AdminQuery): Promise<number> {
     const term = query.search?.trim();
     const pattern = term ? `%${escapeLike(term)}%` : undefined;
-    const where = pattern
-      ? and(ilike(users.displayName, pattern), eq(memberships.status, 'active'))
-      : eq(memberships.status, 'active');
     const [{ count }] = await this.db
       .select({ count: sql<number>`count(*)::int` })
       .from(users)
-      .innerJoin(memberships, eq(memberships.userId, users.id))
-      .where(where);
+      .where(pattern ? ilike(users.displayName, pattern) : undefined);
     return count;
   }
 
   async findUserById(id: string): Promise<AdminUserDetailRow | null> {
-    const [row] = await this.db
-      .select({ user: users, membership: memberships, tenant: tenants })
-      .from(users)
-      .innerJoin(
-        memberships,
-        and(eq(memberships.userId, users.id), eq(memberships.status, 'active')),
-      )
-      .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
-      .where(eq(users.id, id))
-      .limit(1);
-    if (!row) return null;
-    const identities = await this.db.select().from(userIdentities).where(eq(userIdentities.userId, id));
-    return { ...row, identities };
+    const [user] = await this.db.select().from(users).where(eq(users.id, id)).limit(1);
+    if (!user) return null;
+    const [membershipRows, identities] = await Promise.all([
+      this.db
+        .select({ membership: memberships, tenant: tenants })
+        .from(memberships)
+        .innerJoin(tenants, eq(tenants.id, memberships.tenantId))
+        .where(eq(memberships.userId, id))
+        .orderBy(desc(memberships.createdAt)),
+      this.db.select().from(userIdentities).where(eq(userIdentities.userId, id)),
+    ]);
+    const tenantCount = membershipRows.filter((row) => row.membership.status === 'active').length;
+    return { user, tenantCount, memberships: membershipRows, identities };
   }
 
   async setUserStatus(id: string, disabled: boolean): Promise<UserRow | null> {

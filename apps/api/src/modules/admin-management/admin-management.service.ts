@@ -11,7 +11,7 @@ import type {
   SetTenantUserStatusInput,
   Tenant,
 } from '@starter/contracts';
-import type { MembershipRow, TenantRow, UserRow } from '@core/database/schema/index.js';
+import type { TenantRow, UserRow } from '@core/database/schema/index.js';
 import { paginate } from '@shared/pagination.js';
 import { AdminManagementRepository } from './admin-management.repository.js';
 
@@ -29,22 +29,17 @@ const toTenant = (row: TenantRow): Tenant => ({
   updatedAt: row.updatedAt.toISOString(),
 });
 
-const toAdminTenantUser = (
-  user: UserRow,
-  membership: MembershipRow,
-  storage: StorageUrl,
-): AdminTenantUser => ({
+const asTenantRole = (value: string): TenantRole =>
+  TENANT_ROLE_VALUES.includes(value as TenantRole) ? (value as TenantRole) : 'member';
+
+const toAdminTenantUser = (user: UserRow, tenantCount: number, storage: StorageUrl): AdminTenantUser => ({
   id: user.id,
   displayName: user.displayName ?? null,
   avatarKey: user.avatarKey ?? null,
   avatarUrl: user.avatarKey ? storage(user.avatarKey) : null,
   disabledAt: user.disabledAt ? user.disabledAt.toISOString() : null,
   createdAt: user.createdAt.toISOString(),
-  tenantId: membership.tenantId,
-  role: TENANT_ROLE_VALUES.includes(membership.role as TenantRole)
-    ? (membership.role as TenantRole)
-    : 'member',
-  status: membership.status,
+  tenantCount,
 });
 
 @Injectable()
@@ -75,9 +70,7 @@ export class AdminManagementService {
         tenantId: membership.tenantId,
         userId: membership.userId,
         displayName: user.displayName ?? null,
-        role: TENANT_ROLE_VALUES.includes(membership.role as TenantRole)
-          ? (membership.role as TenantRole)
-          : 'member',
+        role: asTenantRole(membership.role),
         status: membership.status,
         createdAt: membership.createdAt.toISOString(),
       })),
@@ -100,7 +93,7 @@ export class AdminManagementService {
       this.repository.countUsers(query),
     ]);
     return paginate(
-      rows.map(({ user, membership }) => toAdminTenantUser(user, membership, this.storageUrlFor)),
+      rows.map(({ user, tenantCount }) => toAdminTenantUser(user, tenantCount, this.storageUrlFor)),
       total,
       query.page,
       query.limit,
@@ -111,12 +104,20 @@ export class AdminManagementService {
     const detail = await this.repository.findUserById(id);
     if (!detail) throw new NotFoundException('User not found');
     return {
-      ...toAdminTenantUser(detail.user, detail.membership, this.storageUrlFor),
-      tenantName: detail.tenant.name,
+      ...toAdminTenantUser(detail.user, detail.tenantCount, this.storageUrlFor),
       identities: detail.identities.map((identity) => ({
         provider: identity.provider,
         providerSubject: identity.providerSubject,
         email: identity.email ?? null,
+      })),
+      memberships: detail.memberships.map(({ membership, tenant }) => ({
+        id: membership.id,
+        tenantId: tenant.id,
+        tenantName: tenant.name,
+        tenantSlug: tenant.slug,
+        role: asTenantRole(membership.role),
+        status: membership.status,
+        createdAt: membership.createdAt.toISOString(),
       })),
     };
   }

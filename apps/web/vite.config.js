@@ -43,6 +43,7 @@ export default defineConfig(({ mode }) => {
 					test: {
 						name: 'server',
 						environment: 'node',
+						setupFiles: ['./src/test/session-storage.ts'],
 						include: ['src/**/*.{test,spec}.{js,ts}'],
 						exclude: ['src/**/*.svelte.{test,spec}.{js,ts}']
 					}

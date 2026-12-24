@@ -6,6 +6,7 @@ export type {
 	AdminToken,
 	AdminUser,
 	AdminUserDetail,
+	AdminUserMembership,
 	Paginated,
 	SetTenantStatusInput,
 	SetTenantUserStatusInput,

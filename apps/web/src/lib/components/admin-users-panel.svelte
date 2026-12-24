@@ -177,9 +177,8 @@
 					<thead>
 						<tr class="border-b text-left text-muted-foreground">
 							<th class="px-2 py-2 font-medium">用户</th>
-							<th class="px-2 py-2 font-medium">角色</th>
+							<th class="px-2 py-2 font-medium">所属租户</th>
 							<th class="px-2 py-2 font-medium">状态</th>
-							<th class="px-2 py-2 font-medium">所属租户 ID</th>
 							<th class="px-2 py-2 font-medium">创建时间</th>
 							<th class="px-2 py-2 text-right font-medium">操作</th>
 						</tr>
@@ -201,14 +200,13 @@
 										</div>
 									</div>
 								</td>
-								<td class="px-2 py-3"><Badge variant="secondary">{user.role}</Badge></td>
+								<td class="px-2 py-3">
+									<Badge variant="secondary">{user.tenantCount} 个租户</Badge>
+								</td>
 								<td class="px-2 py-3">
 									<Badge variant={isDisabled(user) ? 'destructive' : 'outline'}>
 										{isDisabled(user) ? '已禁用' : '正常'}
 									</Badge>
-								</td>
-								<td class="px-2 py-3 font-mono text-xs text-muted-foreground">
-									{user.tenantId.slice(0, 8)}…
 								</td>
 								<td class="px-2 py-3 text-muted-foreground">{formatDate(user.createdAt)}</td>
 								<td class="px-2 py-3">
@@ -241,24 +239,39 @@
 							</tr>
 							{#if detailId === user.id}
 								<tr class="bg-muted/40">
-									<td colspan="6" class="px-4 py-3 text-xs">
+									<td colspan="5" class="px-4 py-3 text-xs">
 										{#if detailLoading}
 											<div class="flex items-center gap-2 text-muted-foreground">
 												<Spinner class="size-3.5" /> 正在读取详情…
 											</div>
 										{:else if detail}
 											<div class="grid gap-2 sm:grid-cols-2">
-												<p>
-													所属租户：{detail.tenantName}
-													<span class="font-mono text-muted-foreground">({detail.tenantId})</span>
-												</p>
-												<p>成员状态：{detail.status} · 角色：{detail.role}</p>
-												<p>
-													Apple 身份：{detail.identities
-														.map((item) => `${item.provider}:${item.providerSubject}`)
-														.join('、') || '无'}
-												</p>
-												<p>头像：{detail.avatarKey ?? '未设置'}</p>
+												<div>
+													<p class="font-medium">所属租户（{detail.memberships.length}）</p>
+													{#if detail.memberships.length === 0}
+														<p class="text-muted-foreground">尚未加入任何租户</p>
+													{:else}
+														<ul class="mt-1 space-y-1">
+															{#each detail.memberships as membership (membership.id)}
+																<li>
+																	{membership.tenantName}
+																	<span class="font-mono text-muted-foreground">
+																		({membership.tenantId.slice(0, 8)}…)
+																	</span>
+																	· {membership.role} · {membership.status}
+																</li>
+															{/each}
+														</ul>
+													{/if}
+												</div>
+												<div class="grid gap-2">
+													<p>
+														Apple 身份：{detail.identities
+															.map((item) => `${item.provider}:${item.providerSubject}`)
+															.join('、') || '无'}
+													</p>
+													<p>头像：{detail.avatarKey ?? '未设置'}</p>
+												</div>
 											</div>
 										{/if}
 									</td>

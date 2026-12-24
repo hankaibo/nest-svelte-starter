@@ -65,7 +65,7 @@ describe('adminApi', () => {
 		expect(fetchMock).toHaveBeenCalledWith(`/api/v1/admin/tenants/${tenant.id}`, expect.anything());
 	});
 
-	it('reads a tenant user with identity and tenant name', async () => {
+	it('reads a tenant user with identity and tenant memberships', async () => {
 		const user: AdminUserDetail = {
 			id: '22222222-2222-4222-8222-222222222222',
 			displayName: 'Owner',
@@ -73,11 +73,19 @@ describe('adminApi', () => {
 			avatarUrl: null,
 			disabledAt: null,
 			createdAt: '2026-01-01T00:00:00.000Z',
-			tenantId: '11111111-1111-4111-8111-111111111111',
-			role: 'owner',
-			status: 'active',
+			tenantCount: 2,
 			identities: [{ provider: 'apple', providerSubject: 'sub-1', email: 'owner@example.com' }],
-			tenantName: 'Demo'
+			memberships: [
+				{
+					id: '33333333-3333-4333-8333-333333333333',
+					tenantId: '11111111-1111-4111-8111-111111111111',
+					tenantName: 'Demo',
+					tenantSlug: 'demo-abc123',
+					role: 'owner',
+					status: 'active',
+					createdAt: '2026-01-01T00:00:00.000Z'
+				}
+			]
 		};
 		const fetchMock = vi.fn(() =>
 			Promise.resolve(new Response(JSON.stringify(user), { status: 200 }))
@@ -86,7 +94,8 @@ describe('adminApi', () => {
 
 		const result = await adminApi.getUser(user.id);
 
-		expect(result.tenantName).toBe('Demo');
+		expect(result.memberships[0].tenantName).toBe('Demo');
+		expect(result.tenantCount).toBe(2);
 		expect(fetchMock).toHaveBeenCalledWith(`/api/v1/admin/users/${user.id}`, expect.anything());
 	});
 
@@ -121,9 +130,7 @@ describe('adminApi', () => {
 			avatarUrl: null,
 			disabledAt: null,
 			createdAt: '2026-01-01T00:00:00.000Z',
-			tenantId: '11111111-1111-4111-8111-111111111111',
-			role: 'owner',
-			status: 'active'
+			tenantCount: 1
 		};
 		const listFetch = vi.fn(() =>
 			Promise.resolve(

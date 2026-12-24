@@ -30,42 +30,35 @@ const setup = () => {
     listTenantMembers: vi.fn().mockResolvedValue([]),
     setTenantStatus: vi.fn().mockResolvedValue({ ...tenant, status: 'disabled' }),
     listTenantUserIds: vi.fn().mockResolvedValue([user.id]),
-    listUsers: vi.fn().mockResolvedValue([
-      {
-        user,
-        membership: {
-          id: '33333333-3333-4333-8333-333333333333',
-          tenantId: tenant.id,
-          userId: user.id,
-          role: 'owner',
-          status: 'active',
-          createdAt: user.createdAt,
-          updatedAt: user.createdAt,
-        },
-        tenant,
-      },
-    ]),
+    listUsers: vi.fn().mockResolvedValue([{ user, tenantCount: 2 }]),
     countUsers: vi.fn().mockResolvedValue(1),
     findUserById: vi.fn().mockResolvedValue({
       user,
-      tenant,
-      membership: {
-        id: '33333333-3333-4333-8333-333333333333',
-        tenantId: tenant.id,
-        userId: user.id,
-        role: 'owner',
-        status: 'active',
-        createdAt: user.createdAt,
-        updatedAt: user.createdAt,
-      },
-      identity: {
-        id: '44444444-4444-4444-8444-444444444444',
-        userId: user.id,
-        provider: 'apple',
-        providerSubject: 'apple-sub',
-        email: 'owner@example.com',
-        createdAt: user.createdAt,
-      },
+      tenantCount: 1,
+      memberships: [
+        {
+          membership: {
+            id: '33333333-3333-4333-8333-333333333333',
+            tenantId: tenant.id,
+            userId: user.id,
+            role: 'owner',
+            status: 'active',
+            createdAt: user.createdAt,
+            updatedAt: user.createdAt,
+          },
+          tenant,
+        },
+      ],
+      identities: [
+        {
+          id: '44444444-4444-4444-8444-444444444444',
+          userId: user.id,
+          provider: 'apple',
+          providerSubject: 'apple-sub',
+          email: 'owner@example.com',
+          createdAt: user.createdAt,
+        },
+      ],
     }),
     setUserStatus: vi.fn().mockResolvedValue({ ...user, disabledAt: new Date('2026-02-01T00:00:00.000Z') }),
   };
@@ -100,7 +93,25 @@ describe('AdminManagementService', () => {
     });
     await expect(service.listUsers({ page: 1, limit: 20 })).resolves.toMatchObject({
       total: 1,
-      data: [{ id: user.id, displayName: 'Owner' }],
+      data: [{ id: user.id, displayName: 'Owner', tenantCount: 2 }],
+    });
+  });
+
+  it('returns a user detail with identities and all tenant memberships', async () => {
+    const { service } = setup();
+    await expect(service.getUser(user.id)).resolves.toMatchObject({
+      id: user.id,
+      tenantCount: 1,
+      identities: [{ provider: 'apple', providerSubject: 'apple-sub', email: 'owner@example.com' }],
+      memberships: [
+        {
+          tenantId: tenant.id,
+          tenantName: 'Demo',
+          tenantSlug: 'demo-abcd',
+          role: 'owner',
+          status: 'active',
+        },
+      ],
     });
   });
 
