@@ -1,5 +1,10 @@
 import { api } from './client.js';
 import type {
+	AdminAuditLogsResponse,
+	AdminAuditQuery,
+	AdminEventsOverview,
+	AdminFileQuery,
+	AdminFilesResponse,
 	AdminQuery,
 	AdminTenantDetail,
 	AdminTenantUser,
@@ -31,6 +36,26 @@ function queryString(params: Partial<AdminQuery> = {}): string {
 		query.set('search', params.search.trim());
 	}
 	return query.toString();
+}
+
+export interface AdminFileFilters extends Partial<AdminFileQuery> {
+	page?: number;
+	limit?: number;
+}
+
+export interface AdminAuditFilters extends Partial<AdminAuditQuery> {
+	page?: number;
+	limit?: number;
+}
+
+function withQuery(path: string, params: Record<string, string | number | undefined>): string {
+	const query = new URLSearchParams();
+	for (const [key, value] of Object.entries(params)) {
+		if (value === undefined || value === '') continue;
+		query.set(key, String(value));
+	}
+	const serialized = query.toString();
+	return serialized ? `${path}?${serialized}` : path;
 }
 
 export const adminApi = {
@@ -71,6 +96,36 @@ export const adminApi = {
 
 	getTenantUsage(id: string) {
 		return api<TenantUsage>(`/admin/tenants/${id}/usage`);
+	},
+
+	listAdminFiles(filters: AdminFileFilters = {}) {
+		return api<AdminFilesResponse>(
+			withQuery('/admin/files', {
+				page: filters.page ?? 1,
+				limit: filters.limit ?? 20,
+				search: filters.search?.trim() || undefined,
+				tenantId: filters.tenantId,
+				purpose: filters.purpose?.trim() || undefined,
+				visibility: filters.visibility,
+				status: filters.status
+			})
+		);
+	},
+
+	listAdminAuditLogs(filters: AdminAuditFilters = {}) {
+		return api<AdminAuditLogsResponse>(
+			withQuery('/admin/audit-logs', {
+				page: filters.page ?? 1,
+				limit: filters.limit ?? 20,
+				tenantId: filters.tenantId,
+				action: filters.action?.trim() || undefined,
+				actorType: filters.actorType
+			})
+		);
+	},
+
+	getAdminEvents(limit = 20) {
+		return api<AdminEventsOverview>(withQuery('/admin/events', { limit }));
 	},
 
 	listAiProviders() {

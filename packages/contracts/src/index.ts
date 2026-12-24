@@ -1,6 +1,7 @@
 export * from './common.js';
 export * from './admin-auth.js';
 export * from './admin-management.js';
+export * from './admin-insights.js';
 export * from './tenant-auth.js';
 export * from './tenants.js';
 export * from './sample.js';

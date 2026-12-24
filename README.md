@@ -118,6 +118,9 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | POST | `/api/v1/admin/ai-providers/:id/test` | 用该供应商（或 body.model）做一次最小生成测试；成功 `{ ok, provider, model, latencyMs, usage }`，失败统一 502 `AI_PROVIDER_TEST_FAILED`（不透传供应商原始错误） |
 | GET | `/api/v1/admin/ai-features` | 功能路由列表（`code` → 供应商 + 模型 + `maxOutputTokens` + `timeoutMs` + `enabled`） |
 | PUT | `/api/v1/admin/ai-features/:code` | 新建/覆盖功能路由（`{ providerId, model, maxOutputTokens?, timeoutMs?, enabled? }`）；`code` 须匹配 `^[a-z0-9][a-z0-9_-]{0,59}$`（内置占位 `default`） |
+| GET | `/api/v1/admin/files` | 跨租户文件元数据列表：`page`/`limit`/`search`/`tenantId`/`purpose`/`visibility`/`status`；响应含全局 `summary`（`activeCount`、`activeBytes`、`deletedCount`、`tenantsWithActiveFiles`） |
+| GET | `/api/v1/admin/audit-logs` | 跨租户审计日志：`page`/`limit`/`tenantId`/`action`（模糊）/`actorType`，每条附 `tenantName` |
+| GET | `/api/v1/admin/events` | Outbox 概况（`limit` 1–100，默认 20）：`summary`（`pendingMessages`、`retryingMessages`、`deadLetters`、`inboxProcessed`）、最近 `pending` 消息与 `deadLetters` |
 
 **身份（Sign in with Apple，Bearer 租户 JWT，`POST /tenant/auth/apple` 以 `{ identityToken }` 换取 token）**
 
@@ -205,6 +208,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 计量明细：`ai_usage_events` 每次 `run` 落 1 条（`tenantId`、`userId`、`feature`、`provider`、`model`、`status = ok|error|quota_denied`、`inputTokens/outputTokens/totalTokens`、`latencyMs`、`requestId`、`errorCode`、`createdAt`）。计数器累加使用单条 `INSERT ... ON CONFLICT DO UPDATE SET calls = calls + EXCLUDED.calls, ...` 原子 upsert，同时写 feature 行与 `'*'` 行，并发不丢计数；记账失败只写日志，不改变业务调用的成功/失败结果（`quota_denied` 记账失败仍返回 403）。
 - 官方包用法：`AiModule.forRootAsync` 在启动时把启用的 feature 注册成模型（`models[code]`，默认重试 2 次）；供应商 `apiKey` 用 AES-256-GCM 加密存库（`v1.<iv>.<tag>.<data>` base64url，`AI_KEY_ENCRYPTION_SECRET` 为 32 字节 base64；开发/测试未配时从 `AUTH_JWT_SECRET` 派生），接口只回显 `apiKeyLast4`。模型名、Base URL、API Key、供应商类型在启动时固定，改动后需重启 API；feature 的 `enabled`、`timeoutMs` 与 `maxOutputTokens` 每次调用实时生效。DB 没有任何启用 feature 时注册占位模型 `default`（指向本地不可达地址），保证空库/新环境可启动，网关在查询 feature 时就会拦截，不会真调用它。
 - 管理台已提供「AI 能力与模型配置」面板：新增/测试供应商、启停、轮换密钥（只写不读，仅展示末四位）、新增/覆盖功能路由。
+- 管理台提供「文件存储」面板（全局容量摘要 + 跨租户文件列表/搜索/状态与可见性筛选/分页）和「审计与事件」面板（审计日志筛选分页 + Outbox 待投递/重试/死信/inbox 概况，可手动刷新）。
 
 **账号导出与注销（P4 合规）**
 
@@ -225,7 +229,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 空间服务（P2）：租户文件按 `purpose` 分类、软删释放配额、私有文件签名 URL / 公开文件 DB 校验、上传超配额 413、outbox 异步删对象、每日重算修复。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额在调用前判定；每次调用写事件 + 原子累加 feature/租户合计两类计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
-- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情（成员 + 用量 + 改套餐 + 配额覆写）→ 启停（tenant/user status patch）→ 平台健康卡片 → AI 能力与模型配置（供应商、密钥轮换、测试、功能路由）；管理能力通过 Bearer token 传递，不依赖 cookie。
+- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 运营概览分区标签（平台健康 + 各分区入口）→「租户与用户」（列表/详情：成员 + 用量 + 改套餐 + 配额覆写 + 启停）→「AI 网关」（供应商、密钥轮换、测试、功能路由）→「文件存储」（容量摘要、跨租户文件筛选）→「审计与事件」（审计日志 + Outbox 概况）；管理能力通过 Bearer token 传递，不依赖 cookie。
 - 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销、可选 Apple 授权撤回；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
 - Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai / account，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例、账号注销个人租户/共享租户 409/outbox 清理/导出用例）。
 
@@ -293,7 +297,7 @@ pnpm --filter web build
 - **新增后端模块**：在 `apps/api/src/modules/<name>` 创建 module/controller/service，并在 `src/core/database/schema/` 增加 Drizzle 表定义后导出到 `schema/index.ts`，再执行 `pnpm db:generate` / `pnpm db:migrate`。
 - **共享契约**：请求/响应契约优先放在 `packages/contracts/src/*`，API 用 Zod 校验，Web 复用同一类型。
 - **事务性事件**：注入 `Outbox`，在同一 Drizzle 事务内写业务数据并 `outbox.add(tx, ...)`；消费者使用稳定 `consumer` 名称。
-- **新增管理台能力**：在 Web 中新增面板组件，并为每个未实现能力只写「将需要的端点」占位卡片（不要编造数据）。
+- **新增管理台能力**：在 Web 中新增面板组件并接入真实接口，同时把对应分区加入 dashboard 标签页（不要编造数据，也不要保留无接口的假指标卡片）。
 - **环境变量**：API 在 `src/core/config` 中集中校验；Web 运行时变量在 `apps/web/src/env.ts` 用 `defineEnvVars` 声明。
 
 ## 安全默认值

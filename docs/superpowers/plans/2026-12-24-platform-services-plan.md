@@ -278,31 +278,37 @@ async run({ tenantId, userId, feature, label, schema, prompt, instructions, maxO
 ## 4. 入库任务序列
 
 ### P1 权益与配额（先做，后面两个都依赖它）
-- [ ] `plans`、`tenant_quota_overrides` 表 + `PLAN_LIMITS` seed；`tenants.plan` 引用校验。
-- [ ] `EntitlementService`（getLimits / assertAllowed / getUsage）+ 单测。
-- [ ] `GET /tenants/:tenantId/usage`；管理端改 plan / 覆写配额。
+- [x] `plans`、`tenant_quota_overrides` 表 + `PLAN_LIMITS` seed；`tenants.plan` 引用校验。
+- [x] `EntitlementService`（getLimits / assertAllowed / getUsage）+ 单测。
+- [x] `GET /tenants/:tenantId/usage`；管理端改 plan / 覆写配额。
 - 验收：超限抛 `QUOTA_EXCEEDED`；override 生效；降级后旧数据可读可删不可新增。
 
 ### P2 空间服务 files v2（读取用官方 `@nestjs/storage` 签名 URL）
-- [ ] `files`、`tenant_usage` 表；迁移。
-- [ ] `storage.module.ts`：LocalDisk 增加 `signedUrls: { baseUrl, keys }`（S3Disk 原生 presign，不用配）。
-- [ ] 上传（配额预检 + multer 限大小 + HEIC 白名单 + 事务记账 + 失败回滚删对象）、列表、删除（软删 + outbox 清理）。
-- [ ] private 读取：`disk.signedUrl()` + `serveSignedUrl()` 路由（不手写 HMAC）。
-- [ ] 每日重算 `tenant_usage` 的修复任务。
-- [ ] e2e：超过配额上传 413；删除后配额恢复；private 文件未签名访问 403/404；签名过期 403；跨租户取文件 404；public 文件走公开 URL。
+- [x] `files`、`tenant_usage` 表；迁移。
+- [x] `storage.module.ts`：LocalDisk 增加 `signedUrls: { baseUrl, keys }`（S3Disk 原生 presign，不用配）。
+- [x] 上传（配额预检 + multer 限大小 + HEIC 白名单 + 事务记账 + 失败回滚删对象）、列表、删除（软删 + outbox 清理）。
+- [x] private 读取：`disk.signedUrl()` + `serveSignedUrl()` 路由（不手写 HMAC）。
+- [x] 每日重算 `tenant_usage` 的修复任务。
+- [x] e2e：超过配额上传 413；删除后配额恢复；private 文件未签名访问 403/404；签名过期 403；跨租户取文件 404；public 文件走公开 URL。
 - 验收：danna 衣物图、myhospital 病历照都能用同一套接口（`purpose` 不同）。
 
 ### P3 AI 网关（官方 `@nestjs/ai` + 薄治理层）
-- [ ] 安装 `@nestjs/ai @nestjs/resilience ai @ai-sdk/openai-compatible`；`AiModule.forRootAsync` 从 `ai_providers`/`ai_features` 表建模型（至少一个 `default`）。
-- [ ] `ai_providers`（加密/脱敏）、`ai_features`、`ai_usage_events`、`ai_usage_counters` 表。
-- [ ] `AiGatewayService.run`（配额 → `AiService.generateObject/generateText` → `onUsage` 落账本与月度计数 → 错误映射）；**不写** provider HTTP、超时/重试/回退、token 解析。
-- [ ] 管理端 provider/feature CRUD + test（test 可用临时构建的 provider 发最小请求）；租户用量接口。
-- [ ] e2e 用 `@nestjs/ai/testing` 的 `FakeModel`：成功记账 tokens/cost；`AiModelError` 记 error；配额用尽 → 403 quota_denied；key 不出现在任何响应/日志；并发调用计数不丢。
+- [x] 安装 `@nestjs/ai @nestjs/resilience ai @ai-sdk/openai-compatible`；`AiModule.forRootAsync` 从 `ai_providers`/`ai_features` 表建模型（至少一个 `default`）。
+- [x] `ai_providers`（加密/脱敏）、`ai_features`、`ai_usage_events`、`ai_usage_counters` 表。
+- [x] `AiGatewayService.run`（配额 → `AiService.generateObject/generateText` → `onUsage` 落账本与月度计数 → 错误映射）；**不写** provider HTTP、超时/重试/回退、token 解析。
+- [x] 管理端 provider/feature CRUD + test（test 可用临时构建的 provider 发最小请求）；租户用量接口。
+- [x] e2e 用 `@nestjs/ai/testing` 的 `FakeModel`：成功记账 tokens/cost；`AiModelError` 记 error；配额用尽 → 403 quota_denied；key 不出现在任何响应/日志；并发调用计数不丢。
 - 验收：danna / myhospital 各自业务端点调用 `AiGatewayService.run` 即可；改 key 重启后生效。
 
 ### P4 账号注销与导出（合规，可与 P2/P3 并行）
 - [x] 删除用户：撤销 Apple token（若有）、`revokeAll`、删文件对象（outbox）、删个人租户数据或转交。
 - [x] 数据导出（我的文件列表 + 业务数据 JSON）。
+
+### P5 管理台完善（真实接口替换占位卡片）
+- [x] 后端 `modules/admin-insights`：`GET /admin/files`（跨租户文件列表 + 全局容量摘要）、`GET /admin/audit-logs`（审计日志筛选）、`GET /admin/events`（Outbox 待投递/重试/死信/inbox 概况）。
+- [x] Web 管理台：`AdminFilesPanel`、`AdminAuditPanel`，dashboard 改为标签页（运营概览/租户与用户/AI 网关/文件存储/审计与事件），移除 `CONSOLE_PLACEHOLDER_SECTIONS` 占位。
+- [x] e2e、组件单测、README/AGENTS 文档。
+- 验收：管理台所有分区均接入真实接口，无占位卡片与假指标。
 
 ---
 
