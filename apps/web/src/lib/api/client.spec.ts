@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, api, errorMessage, parseApiResponse } from './client';
+import { ApiError, api, apiUpload, errorMessage, parseApiResponse } from './client';
 import { safeRedirect } from '../redirect';
 
 describe('api()', () => {
@@ -59,6 +59,47 @@ describe('api()', () => {
 		);
 
 		await expect(api('/health')).rejects.toMatchObject({ status: 0 });
+	});
+});
+
+describe('apiUpload()', () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	it('posts FormData without setting Content-Type and includes credentials', async () => {
+		const form = new FormData();
+		form.append('file', new File(['png'], 'avatar.png', { type: 'image/png' }));
+		const body = JSON.stringify({ key: 'abc.png', url: '/api/v1/files/abc.png' });
+		const fetchMock = vi.fn(() => Promise.resolve(new Response(body, { status: 201 })));
+		vi.stubGlobal('fetch', fetchMock);
+
+		const result = await apiUpload<{ key: string }>('/files', form);
+
+		expect(result.key).toBe('abc.png');
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/v1/files');
+		expect(init.method).toBe('POST');
+		expect(init.credentials).toBe('include');
+		expect(init.body).toBe(form);
+		expect(init.headers).toBeUndefined();
+	});
+
+	it('turns a 415 error envelope into an ApiError', async () => {
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(
+				new Response(JSON.stringify({ statusCode: 415, message: 'Unsupported file type' }), {
+					status: 415
+				})
+			)
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		const error = await apiUpload('/files', new FormData()).catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(415);
+		expect(errorMessage(error)).toBe('Unsupported file type');
 	});
 });
 

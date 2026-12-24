@@ -84,3 +84,29 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
 
 	return parseApiResponse<T>(response);
 }
+
+/**
+ * Uploads multipart FormData; the browser must set the Content-Type boundary itself.
+ */
+export async function apiUpload<T>(
+	path: string,
+	body: FormData,
+	options: { signal?: AbortSignal } = {}
+): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetch(`${API_BASE}${path}`, {
+			method: 'POST',
+			credentials: 'include',
+			body,
+			signal: options.signal
+		});
+	} catch (error) {
+		if (error instanceof DOMException && error.name === 'AbortError') {
+			throw error;
+		}
+		throw new ApiError('无法连接到 API 服务，请确认后端已启动', 0);
+	}
+
+	return parseApiResponse<T>(response);
+}

@@ -77,6 +77,9 @@
 							aria-label="账户菜单"
 						>
 							<Avatar.Root class="size-8">
+								{#if auth.user?.avatarUrl}
+									<Avatar.Image src={auth.user.avatarUrl} alt="头像" />
+								{/if}
 								<Avatar.Fallback class="text-xs">{initials}</Avatar.Fallback>
 							</Avatar.Root>
 						</button>
