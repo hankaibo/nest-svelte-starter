@@ -7,6 +7,11 @@ export type {
 	AdminUser,
 	AdminUserDetail,
 	AdminUserMembership,
+	AiFeature,
+	AiProvider,
+	AiProviderKind,
+	AiProviderTestResult,
+	CreateAiProviderInput,
 	Paginated,
 	Plan,
 	PlanLimitKey,
@@ -21,7 +26,10 @@ export type {
 	TenantQuotaOverride,
 	TenantStatus,
 	TenantUsage,
-	UpdateTenantPlanInput
+	TestAiProviderInput,
+	UpdateAiProviderInput,
+	UpdateTenantPlanInput,
+	UpsertAiFeatureInput
 } from '@starter/contracts';
 
 export interface HealthResult {

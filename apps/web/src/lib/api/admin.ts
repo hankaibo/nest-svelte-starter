@@ -3,6 +3,10 @@ import type {
 	AdminQuery,
 	AdminTenantDetail,
 	AdminTenantUser,
+	AiFeature,
+	AiProvider,
+	AiProviderTestResult,
+	CreateAiProviderInput,
 	AdminUserDetail,
 	HealthResult,
 	Paginated,
@@ -13,7 +17,10 @@ import type {
 	Tenant,
 	TenantEntitlements,
 	TenantUsage,
-	UpdateTenantPlanInput
+	TestAiProviderInput,
+	UpdateAiProviderInput,
+	UpdateTenantPlanInput,
+	UpsertAiFeatureInput
 } from './types.js';
 
 function queryString(params: Partial<AdminQuery> = {}): string {
@@ -64,6 +71,36 @@ export const adminApi = {
 
 	getTenantUsage(id: string) {
 		return api<TenantUsage>(`/admin/tenants/${id}/usage`);
+	},
+
+	listAiProviders() {
+		return api<AiProvider[]>('/admin/ai-providers');
+	},
+
+	createAiProvider(input: CreateAiProviderInput) {
+		return api<AiProvider>('/admin/ai-providers', { method: 'POST', body: input });
+	},
+
+	updateAiProvider(id: string, input: UpdateAiProviderInput) {
+		return api<AiProvider>(`/admin/ai-providers/${id}`, { method: 'PATCH', body: input });
+	},
+
+	testAiProvider(id: string, input: TestAiProviderInput) {
+		return api<AiProviderTestResult>(`/admin/ai-providers/${id}/test`, {
+			method: 'POST',
+			body: input
+		});
+	},
+
+	listAiFeatures() {
+		return api<AiFeature[]>('/admin/ai-features');
+	},
+
+	upsertAiFeature(code: string, input: UpsertAiFeatureInput) {
+		return api<AiFeature>(`/admin/ai-features/${encodeURIComponent(code)}`, {
+			method: 'PUT',
+			body: input
+		});
 	},
 
 	listUsers(params: Partial<AdminQuery> = {}) {

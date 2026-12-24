@@ -2,6 +2,7 @@
 	import { resolve } from '$app/paths';
 	import { goto } from '$app/navigation';
 	import { auth } from '#lib/auth.svelte.js';
+	import AdminAiPanel from '#lib/components/admin-ai-panel.svelte';
 	import AdminTenantsPanel from '#lib/components/admin-tenants-panel.svelte';
 	import AdminUsersPanel from '#lib/components/admin-users-panel.svelte';
 	import { CONSOLE_PLACEHOLDER_SECTIONS } from '#lib/admin-console-sections.js';
@@ -119,5 +120,7 @@
 			<AdminTenantsPanel />
 			<AdminUsersPanel />
 		</div>
+
+		<AdminAiPanel />
 	</div>
 {/if}

@@ -25,6 +25,19 @@ const secretSchema = (name: string) =>
     .min(32, `${name} must be at least 32 bytes`)
     .refine((value) => Buffer.byteLength(value, 'utf8') >= 32, `${name} must be at least 32 bytes`);
 
+/** Accepts base64 of exactly 32 random bytes (`openssl rand -base64 32`). */
+const parseAiKeyEncryptionSecret = (secret: string): Buffer => {
+  const trimmed = secret.trim();
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) {
+    throw new Error('must be base64 of 32 random bytes');
+  }
+  const key = Buffer.from(trimmed, 'base64');
+  if (key.length !== 32) {
+    throw new Error('must decode to exactly 32 bytes');
+  }
+  return key;
+};
+
 const stringList = (value: string | undefined): string[] =>
   (value ?? '')
     .split(',')
@@ -58,6 +71,7 @@ const envSchema = z.object({
   STORAGE_SIGNED_URL_BASE_URL: z.string().trim().optional(),
   FILE_SIGNING_SECRET: z.string().optional(),
   FILE_SIGNING_SECRET_PREVIOUS: z.string().optional(),
+  AI_KEY_ENCRYPTION_SECRET: z.string().optional(),
   OSS_REGION: z.string().trim().optional(),
   OSS_BUCKET: z.string().trim().optional(),
   OSS_ACCESS_KEY_ID: z.string().trim().optional(),
@@ -110,6 +124,18 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
     if (secret !== undefined && secret !== '' && Buffer.byteLength(secret, 'utf8') < 32) {
       throw new Error(`${name} must be at least 32 bytes`);
     }
+  }
+  if (value.AI_KEY_ENCRYPTION_SECRET?.trim()) {
+    if (value.NODE_ENV === 'production' && PLACEHOLDER_SECRET_PATTERN.test(value.AI_KEY_ENCRYPTION_SECRET)) {
+      throw new Error('AI_KEY_ENCRYPTION_SECRET still looks like a placeholder; set a real random secret in production');
+    }
+    try {
+      parseAiKeyEncryptionSecret(value.AI_KEY_ENCRYPTION_SECRET);
+    } catch (error) {
+      throw new Error(`AI_KEY_ENCRYPTION_SECRET invalid: ${(error as Error).message}`);
+    }
+  } else if (value.NODE_ENV === 'production') {
+    throw new Error('AI_KEY_ENCRYPTION_SECRET is required in production');
   }
   if (value.STORAGE_DRIVER === 'local' && value.NODE_ENV === 'production') {
     if (!value.FILE_SIGNING_SECRET?.trim()) {
@@ -189,6 +215,9 @@ export function loadAppConfig() {
   }
   const signedUrlBaseUrl =
     env.STORAGE_SIGNED_URL_BASE_URL?.replace(/\/$/, '') || `${publicBaseUrl}/content`;
+  const aiEncryptionKey = env.AI_KEY_ENCRYPTION_SECRET?.trim()
+    ? parseAiKeyEncryptionSecret(env.AI_KEY_ENCRYPTION_SECRET)
+    : createHash('sha256').update(`${env.AUTH_JWT_SECRET}:ai-key-encryption`).digest();
 
   return {
     nodeEnv: env.NODE_ENV,
@@ -232,6 +261,9 @@ export function loadAppConfig() {
         endpoint: env.OSS_ENDPOINT ?? null,
         cdnBaseUrl: env.OSS_CDN_BASE_URL?.replace(/\/$/, '') ?? null,
       },
+    },
+    ai: {
+      encryptionKeyBase64: aiEncryptionKey.toString('base64'),
     },
     outbox: {
       cleanupEnabled: env.OUTBOX_CLEANUP_ENABLED ?? env.NODE_ENV !== 'test',

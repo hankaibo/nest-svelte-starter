@@ -71,7 +71,8 @@ cp .env.example .env
 
 # 编辑 .env：至少填好 DATABASE_URL、AUTH_JWT_SECRET、ADMIN_JWT_SECRET、APPLE_CLIENT_IDS
 # 生成密钥：openssl rand -base64 32
-# 生产环境必须设置 WEB_ORIGINS 与（local 存储时）STORAGE_PUBLIC_BASE_URL、FILE_SIGNING_SECRET（≥32 字节）
+# 生产环境必须设置 WEB_ORIGINS、（local 存储时）STORAGE_PUBLIC_BASE_URL、FILE_SIGNING_SECRET（≥32 字节）
+# 生产环境还必须设置 AI_KEY_ENCRYPTION_SECRET（openssl rand -base64 32，32 字节，用于加密 AI 供应商 API Key）
 
 pnpm db:migrate
 pnpm db:seed    # 可选：创建本地开发种子数据（幂等）
@@ -112,6 +113,11 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | PUT | `/api/v1/admin/tenants/:id/plan` | `{ plan }` 改套餐；未知/停用套餐 422；审计 `tenant.plan_changed`（`actorType: platform_admin`） |
 | PUT | `/api/v1/admin/tenants/:id/quota-overrides` | `{ overrides: [{ key, value, note?, expiresAt? }] }` 整体替换覆写（`[]` 清空）；审计 `tenant.quota_overrides_replaced` |
 | GET | `/api/v1/admin/tenants/:id/usage` | 租户存储与本月 AI 用量 |
+| GET/POST | `/api/v1/admin/ai-providers` | AI 供应商列表（Key 只返回末四位 `apiKeyLast4`）/ 新建（`{ name, kind?, baseUrl, apiKey, enabled? }`，`kind` 目前仅 `openai-compatible`） |
+| PATCH | `/api/v1/admin/ai-providers/:id` | 改名称/Base URL/轮换 `apiKey`/启停；Key 重新 AES-256-GCM 加密，永不回显 |
+| POST | `/api/v1/admin/ai-providers/:id/test` | 用该供应商（或 body.model）做一次最小生成测试；成功 `{ ok, provider, model, latencyMs, usage }`，失败统一 502 `AI_PROVIDER_TEST_FAILED`（不透传供应商原始错误） |
+| GET | `/api/v1/admin/ai-features` | 功能路由列表（`code` → 供应商 + 模型 + `maxOutputTokens` + `timeoutMs` + `enabled`） |
+| PUT | `/api/v1/admin/ai-features/:code` | 新建/覆盖功能路由（`{ providerId, model, maxOutputTokens?, timeoutMs?, enabled? }`）；`code` 须匹配 `^[a-z0-9][a-z0-9_-]{0,59}$`（内置占位 `default`） |
 
 **身份（Sign in with Apple，Bearer 租户 JWT，`POST /tenant/auth/apple` 以 `{ identityToken }` 换取 token）**
 
@@ -160,7 +166,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - `EntitlementService`：`getEntitlements(tenantId)` / `getLimits(tenantId)` / `getUsage(tenantId)` / `assertAllowed(tenantId, need)`。超限抛 `ForbiddenException`，异常过滤器原样透传 `{ statusCode: 403, message, code: 'QUOTA_EXCEEDED', resource }`（`resource` ∈ `storage`/`aiTokens`/`aiCalls`/`stores`/`members`）。
 - `assertAllowed` 的 `need`：`{ kind:'storage', addBytes }`（`addBytes <= 0` 永远放行，降级后仍可删除）、`{ kind:'aiTokens', tokens }`、`{ kind:'aiCalls', calls? }`（默认 1）、`{ kind:'members', additional? }`（默认 1，统计 active membership）、`{ kind:'stores', current, additional? }`（P1 尚无 `stores` 表，调用方传当前数量；Part B 接入）。
 - 降级/覆写降低限额**不删数据、不改账本**：旧数据可读，只阻止新增；`GET /tenants/:tenantId/usage` 在超限时仍返回真实 `usedBytes`/`tokens`（可大于 `limit`）。
-- 用量账本：`tenant_usage.storage_bytes` 由 P2 文件模块在业务事务内维护（删除释放，每日 03:00 重算修复漂移）；`ai_usage_counters` 留给 P3（`period` 为 UTC 自然月 `YYYY-MM`，`periodEnd` 为下月 1 日 00:00 UTC）。
+- 用量账本：`tenant_usage.storage_bytes` 由 P2 文件模块在业务事务内维护（删除释放，每日 03:00 重算修复漂移）；`ai_usage_counters` 由 P3 AI 网关维护（`period` 为 UTC 自然月 `YYYY-MM`，`periodEnd` 为下月 1 日 00:00 UTC，每次调用同时累加 `feature` 行与 `'*'` 租户合计行）。
 
 **示例资源（租户域，路径带租户）**
 
@@ -189,7 +195,16 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | GET | `/api/v1/files/:key` | 兼容旧头像的平铺 key（UUID.ext）公开读取 |
 | POST/DELETE | `/api/v1/users/me/avatar` | 头像上传（2 MiB）/ 移除（独立端点，继续使用旧平铺 key；`users.avatar_key` 仅存 key） |
 
-管理台已在租户「详情」中展示并编辑套餐、用量与配额覆写；仍未实现的能力（AI 配置、管理员审计日志、文件存储概览）不提供假数据，只在 Web 中以占位卡片标注将需要的接口。
+**AI 网关与用量计量（P3 AI 能力，基于官方 `@nestjs/ai` + `ai` SDK）**
+
+- 业务代码（API 内其他模块）通过 `AiGatewayService` 调用，不直接使用供应商 SDK：
+  - `run({ tenantId, userId?, feature, prompt? | messages?, instructions?, schema?, maxOutputTokens?, requestId? })`；带 `schema` 时返回 `{ object, usage, ... }`（`ai.generateObject`），否则返回 `{ text, usage, ... }`（`ai.generateText`）。`feature` 是操作方在管理端配置的功能路由 `code`（如 danna 的 `receipt_parse`、myhospital 的 `medical_episode_group`）。
+  - 每次调用顺序：查 `ai_features` + `ai_providers` 是否启用 → 取套餐 + 未过期覆写限额 → 查当月 `feature='*'` 计数判定 `aiMonthlyTokens`（`used >= limit`）与 `aiMonthlyCalls`（`used + 1 > limit`）→ 调官方 `AiService` → 记账。
+- 配额语义：超限抛 `403 { statusCode: 403, message: 'Quota exceeded for aiTokens|aiCalls', code: 'QUOTA_EXCEEDED', resource: 'aiTokens'|'aiCalls' }`，此时**不调用供应商**；事件表记一条 `status = quota_denied`，计数器不变（被拒请求不扣配额）。每成功/失败一次 provider 调用（`ok`/`error`）计数器 calls + 1、tokens 累加实际用量；错误调用也会消耗已产生的 token。
+- 不可用/错误映射（响应不泄露供应商原始报错与 Key）：feature 不存在 / feature 或 provider 停用 → 503 `AI_UNAVAILABLE`（不记事件、不调供应商）；功能在 DB 中存在但 API 启动后新增/修改模型或 Key 尚未重新加载 → 503 `AI_UNAVAILABLE`（记 `ai_configuration` 错误事件）；`AiModelError`（供应商报错）→ 503 `AI_MODEL_UNAVAILABLE`（`ai_model_error`）；`AiBudgetExceededError` → 422 `AI_BUDGET_EXCEEDED`；`AiOutputError`（结构化输出不符合 schema）→ 422 `AI_OUTPUT_INVALID`（`ai_output_invalid`）；其他未知错误 → 502 `AI_CALL_FAILED`。
+- 计量明细：`ai_usage_events` 每次 `run` 落 1 条（`tenantId`、`userId`、`feature`、`provider`、`model`、`status = ok|error|quota_denied`、`inputTokens/outputTokens/totalTokens`、`latencyMs`、`requestId`、`errorCode`、`createdAt`）。计数器累加使用单条 `INSERT ... ON CONFLICT DO UPDATE SET calls = calls + EXCLUDED.calls, ...` 原子 upsert，同时写 feature 行与 `'*'` 行，并发不丢计数；记账失败只写日志，不改变业务调用的成功/失败结果（`quota_denied` 记账失败仍返回 403）。
+- 官方包用法：`AiModule.forRootAsync` 在启动时把启用的 feature 注册成模型（`models[code]`，默认重试 2 次）；供应商 `apiKey` 用 AES-256-GCM 加密存库（`v1.<iv>.<tag>.<data>` base64url，`AI_KEY_ENCRYPTION_SECRET` 为 32 字节 base64；开发/测试未配时从 `AUTH_JWT_SECRET` 派生），接口只回显 `apiKeyLast4`。模型名、Base URL、API Key、供应商类型在启动时固定，改动后需重启 API；feature 的 `enabled`、`timeoutMs` 与 `maxOutputTokens` 每次调用实时生效。DB 没有任何启用 feature 时注册占位模型 `default`（指向本地不可达地址），保证空库/新环境可启动，网关在查询 feature 时就会拦截，不会真调用它。
+- 管理台已提供「AI 能力与模型配置」面板：新增/测试供应商、启停、轮换密钥（只写不读，仅展示末四位）、新增/覆盖功能路由。
 
 ## 已实现的功能要点
 
@@ -200,8 +215,9 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 权益与配额：套餐 + 配额覆写 + 用量账本三张表；`EntitlementService.assertAllowed` 统一抛 `403 QUOTA_EXCEEDED`；降级不删数据、可读可删不可新增。
 - 空间服务（P2）：租户文件按 `purpose` 分类、软删释放配额、私有文件签名 URL / 公开文件 DB 校验、上传超配额 413、outbox 异步删对象、每日重算修复。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
-- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情（成员 + 用量 + 改套餐 + 配额覆写）→ 启停（tenant/user status patch）→ 平台健康卡片；管理能力通过 Bearer token 传递，不依赖 cookie。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements，含 10 租户并发 owner 降级/对抗用例、降级与配额覆写用例、文件配额 413/签名 URL 过期/跨租户/重算用例）。
+- AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额在调用前判定；每次调用写事件 + 原子累加 feature/租户合计两类计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
+- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情（成员 + 用量 + 改套餐 + 配额覆写）→ 启停（tenant/user status patch）→ 平台健康卡片 → AI 能力与模型配置（供应商、密钥轮换、测试、功能路由）；管理能力通过 Bearer token 传递，不依赖 cookie。
+- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例）。
 
 ## 常用脚本（根目录）
 

@@ -25,3 +25,5 @@ process.env.APPLE_CLIENT_IDS = 'cn.mypandora.danna.test';
 process.env.STORAGE_LOCAL_DIR = mkdtempSync(join(tmpdir(), 'starter-uploads-'));
 process.env.STORAGE_PUBLIC_BASE_URL = 'http://localhost:4100/api/v1/files';
 process.env.FILE_SIGNING_SECRET = 'e2e-file-signing-secret-that-is-longer-than-32-bytes';
+// 32 bytes of 0x07, base64: deterministic AES key for e2e API-key encryption tests.
+process.env.AI_KEY_ENCRYPTION_SECRET = Buffer.alloc(32, 7).toString('base64');

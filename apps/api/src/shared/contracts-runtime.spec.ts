@@ -26,6 +26,8 @@ describe('@starter/contracts runtime export', () => {
           const file = m.createFileSchema.safeParse({ purpose: 'clothing' });
           const missing = m.createFileSchema.safeParse({ purpose: 'Not Valid!' }).success;
           const badVisibility = m.createFileSchema.safeParse({ purpose: 'clothing', visibility: 'unlisted' }).success;
+          const provider = m.createAiProviderSchema.safeParse({ name: 'Main', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-12345678' });
+          const badProviderUrl = m.createAiProviderSchema.safeParse({ name: 'Main', baseUrl: 'ftp://example.com', apiKey: 'sk-12345678' }).success;
           const apple = m.appleSignInSchema.safeParse({ identityToken: 'jwt.token.here', displayName: 'Owner' });
           const badApple = m.appleSignInSchema.safeParse({ identityToken: '' }).success;
           const item = m.sampleItemSchema.parse({
@@ -38,7 +40,7 @@ describe('@starter/contracts runtime export', () => {
             updatedAt: new Date().toISOString(),
           });
           const paged = m.paginatedSchema(m.sampleItemSchema).parse({ data: [item], total: 1, page: 1, limit: 20, hasNextPage: false });
-          console.log(JSON.stringify({ file: file.success && file.data.visibility === 'private', missing, badVisibility, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length }));
+          console.log(JSON.stringify({ file: file.success && file.data.visibility === 'private', missing, badVisibility, provider: provider.success && provider.data.kind === 'openai-compatible', badProviderUrl, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length }));
         })`,
       ],
       { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
@@ -47,6 +49,8 @@ describe('@starter/contracts runtime export', () => {
       file: true,
       missing: false,
       badVisibility: false,
+      provider: true,
+      badProviderUrl: false,
       apple: true,
       badApple: false,
       tenantId: '22222222-2222-4222-8222-222222222222',

@@ -10,7 +10,10 @@ describe('iOS SaaS scaffold schema', () => {
       .map((value) => getTableName(value as never))
       .sort();
     expect(tables).toEqual([
+      'ai_features',
+      'ai_providers',
       'ai_usage_counters',
+      'ai_usage_events',
       'audit_events',
       'files',
       'memberships',
@@ -86,6 +89,43 @@ describe('iOS SaaS scaffold schema', () => {
       'expiresAt',
       'createdAt',
       'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.aiProviders))).toEqual([
+      'id',
+      'name',
+      'kind',
+      'baseUrl',
+      'apiKeyCiphertext',
+      'apiKeyLast4',
+      'enabled',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.aiFeatures))).toEqual([
+      'code',
+      'providerId',
+      'model',
+      'maxOutputTokens',
+      'timeoutMs',
+      'enabled',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.aiUsageEvents))).toEqual([
+      'id',
+      'tenantId',
+      'userId',
+      'feature',
+      'provider',
+      'model',
+      'status',
+      'inputTokens',
+      'outputTokens',
+      'totalTokens',
+      'latencyMs',
+      'requestId',
+      'errorCode',
+      'createdAt',
     ]);
     expect(Object.keys(getTableColumns(schema.tenantUsage))).toEqual(['tenantId', 'storageBytes', 'updatedAt']);
     expect(Object.keys(getTableColumns(schema.aiUsageCounters))).toEqual([

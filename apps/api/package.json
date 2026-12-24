@@ -24,6 +24,8 @@
     "db:reset": "tsx src/core/database/reset.ts --yes"
   },
   "dependencies": {
+    "@ai-sdk/openai-compatible": "^3.0.111",
+    "@nestjs/ai": "^1.1.0",
     "@nestjs/authentication": "^1.1.0",
     "@nestjs/authorization": "1.0.0",
     "@nestjs/common": "^12.7.6",
@@ -31,11 +33,13 @@
     "@nestjs/core": "^12.7.6",
     "@nestjs/outbox": "^1.0.1",
     "@nestjs/platform-express": "^12.7.6",
+    "@nestjs/resilience": "^1.0.0",
     "@nestjs/schedule": "^12.0.5",
     "@nestjs/storage": "^1.0.0",
     "@nestjs/swagger": "^12.2.0",
     "@nestjs/throttler": "^6.8.0",
     "@starter/contracts": "workspace:*",
+    "ai": "^7.1.18",
     "dotenv": "^18.0.10",
     "drizzle-orm": "^0.45.2",
     "helmet": "^9.0.0",

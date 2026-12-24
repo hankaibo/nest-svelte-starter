@@ -17,6 +17,7 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   APPLE_CLIENT_IDS: 'cn.example.app,cn.example.service',
   STORAGE_PUBLIC_BASE_URL: 'https://api.example.com/api/v1/files',
   FILE_SIGNING_SECRET: 's'.repeat(40),
+  AI_KEY_ENCRYPTION_SECRET: Buffer.alloc(32, 9).toString('base64'),
 });
 
 describe('validateEnv', () => {
@@ -74,6 +75,21 @@ describe('validateEnv', () => {
     expect(() =>
       validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET: undefined, STORAGE_DRIVER: 'oss' }),
     ).not.toThrow(/FILE_SIGNING_SECRET/);
+  });
+
+  it('requires a valid 32-byte base64 AI_KEY_ENCRYPTION_SECRET in production', () => {
+    expect(() => validateEnv({ ...productionEnv(), AI_KEY_ENCRYPTION_SECRET: '' })).toThrow(
+      /AI_KEY_ENCRYPTION_SECRET/,
+    );
+    expect(() => validateEnv({ ...productionEnv(), AI_KEY_ENCRYPTION_SECRET: 'not base64!' })).toThrow(
+      /AI_KEY_ENCRYPTION_SECRET/,
+    );
+    expect(() =>
+      validateEnv({ ...productionEnv(), AI_KEY_ENCRYPTION_SECRET: Buffer.alloc(16).toString('base64') }),
+    ).toThrow(/32 bytes/);
+    expect(() =>
+      validateEnv({ ...productionEnv(), AI_KEY_ENCRYPTION_SECRET: 'change-me-to-a-long-random-string-at-least-32-bytes' }),
+    ).toThrow(/placeholder/);
   });
 
   it('validates optional signed URL base URLs and previous signing keys', () => {
