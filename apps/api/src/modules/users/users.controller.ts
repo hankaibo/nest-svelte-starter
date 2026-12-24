@@ -5,22 +5,24 @@ import {
   HttpCode,
   Post,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { CurrentUser } from '@nestjs/authentication';
-import { Can } from '@nestjs/authorization';
+import { AuthenticationGuard, CurrentUser } from '@nestjs/authentication';
+import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { uploadToDisk, type StoredUpload } from '@nestjs/storage';
-import { ApiCookieAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { AccountPolicy } from '@modules/auth/policies/account.policy.js';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { AuthUser } from '@modules/tenant-auth/tenant-auth.types.js';
+import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
 import { AVATAR_ALLOWED_CONTENT_TYPES, AVATAR_MAX_SIZE } from '@modules/files/constants.js';
 import { FilesService } from '@modules/files/files.service.js';
-import type { AuthUser } from './user.types.js';
 import { UsersRepository } from './users.repository.js';
 
 @ApiTags('users')
-@ApiCookieAuth()
-@Can(AccountPolicy, 'signedIn')
+@ApiBearerAuth()
+@UseGuards(AuthenticationGuard, AuthorizationGuard)
+@Can(TenantPolicy, 'signedIn')
 @Controller('users')
 export class UsersController {
   constructor(
@@ -38,16 +40,15 @@ export class UsersController {
     }),
   )
   async uploadAvatar(
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: AuthUser,
     @UploadedFile() file: StoredUpload | undefined,
   ): Promise<AuthUser> {
     if (!file) {
       throw new BadRequestException('file is required');
     }
-    const current = await this.users.findById(userId);
     let updated: AuthUser | null;
     try {
-      updated = await this.users.updateAvatarKey(userId, file.key);
+      updated = await this.users.updateAvatarKey(user.id, file.key);
     } catch (error) {
       await this.filesService.removeKey(file.key);
       throw error;
@@ -56,22 +57,21 @@ export class UsersController {
       await this.filesService.removeKey(file.key);
       throw new BadRequestException('Account no longer exists');
     }
-    if (current?.avatarKey && current.avatarKey !== file.key) {
-      await this.filesService.removeKey(current.avatarKey);
+    if (user.avatarKey && user.avatarKey !== file.key) {
+      await this.filesService.removeKey(user.avatarKey);
     }
     return updated;
   }
 
   @Delete('me/avatar')
   @ApiOperation({ summary: 'Remove the current user avatar' })
-  async removeAvatar(@CurrentUser('id') userId: string): Promise<AuthUser> {
-    const current = await this.users.findById(userId);
-    const updated = await this.users.updateAvatarKey(userId, null);
+  async removeAvatar(@CurrentUser() user: AuthUser): Promise<AuthUser> {
+    const updated = await this.users.updateAvatarKey(user.id, null);
     if (!updated) {
       throw new BadRequestException('Account no longer exists');
     }
-    if (current?.avatarKey) {
-      await this.filesService.removeKey(current.avatarKey);
+    if (user.avatarKey) {
+      await this.filesService.removeKey(user.avatarKey);
     }
     return updated;
   }

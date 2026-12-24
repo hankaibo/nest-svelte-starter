@@ -1,22 +1,22 @@
-import type { AuthUser } from '@starter/contracts';
-
 export type {
-	AuthUser,
-	SessionInfo,
-	Note,
+	AdminQuery,
+	AdminSignInInput,
+	AdminTenantDetail,
+	AdminTenantUser,
+	AdminToken,
+	AdminUser,
+	AdminUserDetail,
 	Paginated,
-	SignInInput,
-	SignUpInput,
-	UpdateProfileInput,
-	CreateNoteInput,
-	UpdateNoteInput,
-	AdminUsersQuery,
-	UpdateUserRolesInput,
-	SetUserStatusInput
+	SetTenantStatusInput,
+	SetTenantUserStatusInput,
+	Tenant,
+	TenantMember,
+	TenantStatus
 } from '@starter/contracts';
 
-export type UserRole = 'user' | 'admin';
-
-export interface AdminUserRecord extends AuthUser {
-	disabledAt: string | null;
+export interface HealthResult {
+	status: 'ok';
+	database: 'up';
+	uptime: number;
+	timestamp: string;
 }

@@ -35,9 +35,8 @@ export function configureApp(app: INestApplication): INestApplication {
   if (nodeEnv !== 'production' && nodeEnv !== 'test') {
     const swaggerConfig = new DocumentBuilder()
       .setTitle('Nest Svelte Starter API')
-      .setDescription('NestJS 12 batteries-included API (session cookie + bearer token auth, outbox, mail)')
+      .setDescription('iOS Bearer + isolated admin JWT, outbox, storage')
       .setVersion('0.1.0')
-      .addCookieAuth('__Host-sid')
       .addBearerAuth()
       .build();
     const document = SwaggerModule.createDocument(app, swaggerConfig);

@@ -9,14 +9,14 @@ describe('@starter/contracts runtime export', () => {
       [
         '--input-type=module',
         '-e',
-        "import('@starter/contracts').then((m) => console.log(m.signUpSchema.safeParse({ email: 'a@b.co', password: 'correct horse battery' }).success))",
+        "import('@starter/contracts').then((m) => console.log(m.adminSignInSchema.safeParse({ email: 'a@b.co', password: 'correct horse battery' }).success))",
       ],
       { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
     );
     expect(output.trim()).toBe('true');
   });
 
-  it('exports uploadedFileSchema and avatar fields on authUserSchema', () => {
+  it('exports the tenant auth, admin auth, sample, storage and pagination contracts', () => {
     const output = execFileSync(
       process.execPath,
       [
@@ -25,12 +25,19 @@ describe('@starter/contracts runtime export', () => {
         `import('@starter/contracts').then((m) => {
           const file = m.uploadedFileSchema.safeParse({ key: 'a.png', url: 'https://api.test/files/a.png', contentType: 'image/png', size: 1 });
           const missing = m.uploadedFileSchema.safeParse({ key: 'a.png' }).success;
-          const user = m.authUserSchema.parse({
-            id: '11111111-1111-4111-8111-111111111111', email: 'a@b.co', displayName: null,
-            emailVerified: true, roles: ['user'], createdAt: new Date().toISOString(),
-            avatarKey: 'a.png', avatarUrl: 'https://api.test/files/a.png'
+          const apple = m.appleSignInSchema.safeParse({ identityToken: 'jwt.token.here', displayName: 'Owner' });
+          const badApple = m.appleSignInSchema.safeParse({ identityToken: '' }).success;
+          const item = m.sampleItemSchema.parse({
+            id: '11111111-1111-4111-8111-111111111111',
+            tenantId: '22222222-2222-4222-8222-222222222222',
+            createdBy: null,
+            title: 'First item',
+            content: null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
           });
-          console.log(JSON.stringify({ file: file.success, missing, avatarKey: user.avatarKey, avatarUrl: user.avatarUrl }));
+          const paged = m.paginatedSchema(m.sampleItemSchema).parse({ data: [item], total: 1, page: 1, limit: 20, hasNextPage: false });
+          console.log(JSON.stringify({ file: file.success, missing, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length }));
         })`,
       ],
       { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
@@ -38,8 +45,10 @@ describe('@starter/contracts runtime export', () => {
     expect(JSON.parse(output.trim())).toEqual({
       file: true,
       missing: false,
-      avatarKey: 'a.png',
-      avatarUrl: 'https://api.test/files/a.png',
+      apple: true,
+      badApple: false,
+      tenantId: '22222222-2222-4222-8222-222222222222',
+      paged: 1,
     });
   });
 });

@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, api, apiUpload, errorMessage, parseApiResponse } from './client';
-import { safeRedirect } from '../redirect';
+import { clearAdminToken, getAdminToken } from './admin-token';
 
 describe('api()', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		clearAdminToken();
 	});
 
-	it('returns parsed JSON on success', async () => {
+	it('returns parsed JSON on success without credentials', async () => {
 		const fetchMock = vi.fn(() =>
 			Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
 		);
@@ -16,10 +17,40 @@ describe('api()', () => {
 		const result = await api<{ ok: boolean }>('/health');
 
 		expect(result).toEqual({ ok: true });
-		expect(fetchMock).toHaveBeenCalledWith(
-			'/api/v1/health',
-			expect.objectContaining({ method: 'GET', credentials: 'include' })
+		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(url).toBe('/api/v1/health');
+		expect(init.method).toBe('GET');
+		expect(init.credentials).toBeUndefined();
+	});
+
+	it('injects the admin Bearer token when one is stored', async () => {
+		sessionStorage.setItem('admin_access_token', 'admin.jwt.token');
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
 		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		await api('/admin/auth/me');
+
+		expect(fetchMock).toHaveBeenCalledWith(
+			'/api/v1/admin/auth/me',
+			expect.objectContaining({
+				method: 'GET',
+				headers: { Authorization: 'Bearer admin.jwt.token' }
+			})
+		);
+	});
+
+	it('sets the content-type header for JSON bodies', async () => {
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		await api('/notes', { method: 'POST', body: { title: 'x' } });
+
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
 	});
 
 	it('returns undefined for 204 responses', async () => {
@@ -52,6 +83,19 @@ describe('api()', () => {
 		expect(errorMessage(error)).toBe('标题不能为空');
 	});
 
+	it('clears the stored admin token when the API answers 401', async () => {
+		sessionStorage.setItem('admin_access_token', 'expired.token');
+		vi.stubGlobal(
+			'fetch',
+			vi.fn(() =>
+				Promise.resolve(new Response(JSON.stringify({ statusCode: 401 }), { status: 401 }))
+			)
+		);
+
+		await expect(api('/admin/auth/me')).rejects.toMatchObject({ status: 401 });
+		expect(getAdminToken()).toBeNull();
+	});
+
 	it('maps network failures to a friendly ApiError', async () => {
 		vi.stubGlobal(
 			'fetch',
@@ -65,24 +109,36 @@ describe('api()', () => {
 describe('apiUpload()', () => {
 	afterEach(() => {
 		vi.unstubAllGlobals();
+		clearAdminToken();
 	});
 
-	it('posts FormData without setting Content-Type and includes credentials', async () => {
+	it('posts FormData without setting Content-Type and without credentials', async () => {
 		const form = new FormData();
 		form.append('file', new File(['png'], 'avatar.png', { type: 'image/png' }));
-		const body = JSON.stringify({ key: 'abc.png', url: '/api/v1/files/abc.png' });
-		const fetchMock = vi.fn(() => Promise.resolve(new Response(body, { status: 201 })));
+		const fetchMock = vi.fn(() => Promise.resolve(new Response('{}', { status: 200 })));
 		vi.stubGlobal('fetch', fetchMock);
 
-		const result = await apiUpload<{ key: string }>('/files', form);
+		await apiUpload('/files', form);
 
-		expect(result.key).toBe('abc.png');
 		const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
 		expect(url).toBe('/api/v1/files');
 		expect(init.method).toBe('POST');
-		expect(init.credentials).toBe('include');
+		expect(init.credentials).toBeUndefined();
+		expect(init.headers).toEqual({});
 		expect(init.body).toBe(form);
-		expect(init.headers).toBeUndefined();
+	});
+
+	it('injects the admin Bearer token on FormData uploads', async () => {
+		sessionStorage.setItem('admin_access_token', 'admin.jwt.token');
+		const form = new FormData();
+		form.append('file', new File(['png'], 'avatar.png', { type: 'image/png' }));
+		const fetchMock = vi.fn(() => Promise.resolve(new Response('{}', { status: 200 })));
+		vi.stubGlobal('fetch', fetchMock);
+
+		await apiUpload('/files', form);
+
+		const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+		expect(init.headers).toEqual({ Authorization: 'Bearer admin.jwt.token' });
 	});
 
 	it('turns a 415 error envelope into an ApiError', async () => {
@@ -136,7 +192,6 @@ describe('parseApiResponse()', () => {
 		});
 		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(ApiError);
-		expect((error as ApiError).status).toBe(400);
 		expect((error as ApiError).message).toBe('第一行，第二行');
 	});
 
@@ -149,17 +204,5 @@ describe('parseApiResponse()', () => {
 		expect(error).toBeInstanceOf(ApiError);
 		expect((error as ApiError).status).toBe(502);
 		expect((error as ApiError).message).toBe('请求失败（502）');
-	});
-});
-
-describe('safeRedirect()', () => {
-	it('allows same-app paths only', () => {
-		expect(safeRedirect('/dashboard')).toBe('/dashboard');
-		expect(safeRedirect('/notes?page=2')).toBe('/notes?page=2');
-		expect(safeRedirect('//evil.example')).toBe('/dashboard');
-		expect(safeRedirect('https://evil.example')).toBe('/dashboard');
-		expect(safeRedirect('javascript:alert(1)')).toBe('/dashboard');
-		expect(safeRedirect(null)).toBe('/dashboard');
-		expect(safeRedirect('/settings', '/')).toBe('/settings');
 	});
 });

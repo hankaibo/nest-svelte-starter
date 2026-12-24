@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { config as loadEnv } from 'dotenv';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { PasswordHasher } from '@nestjs/authentication';
@@ -11,9 +11,12 @@ loadEnv({
   quiet: true,
 });
 
-const SEED_USER_EMAIL = process.env.SEED_USER_EMAIL?.trim().toLowerCase() || 'dev@example.com';
-const SEED_USER_PASSWORD = process.env.SEED_USER_PASSWORD || 'password123';
-const SEED_USER_NAME = process.env.SEED_USER_NAME?.trim() || 'Dev User';
+const SEED_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@example.com';
+const SEED_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || 'password123';
+const SEED_ADMIN_NAME = process.env.SEED_ADMIN_NAME?.trim() || 'Platform Admin';
+const SEED_TENANT_NAME = process.env.SEED_TENANT_NAME?.trim() || 'Demo Tenant';
+const SEED_TENANT_SLUG = process.env.SEED_TENANT_SLUG?.trim() || 'demo';
+const SEED_APPLE_SUBJECT = process.env.SEED_APPLE_SUBJECT?.trim() || 'dev-apple-subject';
 
 async function main() {
   const nodeEnv = process.env.NODE_ENV ?? 'development';
@@ -30,51 +33,86 @@ async function main() {
   const hasher = new PasswordHasher();
 
   try {
-    const existing = await db.query.users.findFirst({ where: eq(schema.users.email, SEED_USER_EMAIL) });
-    let userId = existing?.id;
-
-    if (!existing) {
-      const passwordHash = await hasher.hash(SEED_USER_PASSWORD);
-      const [created] = await db
-        .insert(schema.users)
-        .values({
-          email: SEED_USER_EMAIL,
-          passwordHash,
-          displayName: SEED_USER_NAME,
-          emailVerified: true,
-          roles: ['user'],
-        })
-        .returning({ id: schema.users.id });
-      userId = created!.id;
-      console.log(`[seed] created user ${SEED_USER_EMAIL} (${userId})`);
+    const existingAdmin = await db.query.platformAdmins.findFirst({
+      where: eq(schema.platformAdmins.email, SEED_ADMIN_EMAIL),
+    });
+    if (!existingAdmin) {
+      await db.insert(schema.platformAdmins).values({
+        email: SEED_ADMIN_EMAIL,
+        passwordHash: await hasher.hash(SEED_ADMIN_PASSWORD),
+        displayName: SEED_ADMIN_NAME,
+      });
+      console.log(`[seed] created platform admin ${SEED_ADMIN_EMAIL}`);
     } else {
-      console.log(`[seed] user exists ${SEED_USER_EMAIL} (${existing.id})`);
+      console.log(`[seed] platform admin exists ${SEED_ADMIN_EMAIL}`);
     }
 
-    const noteCount = await db.query.notes.findMany({
-      where: eq(schema.notes.userId, userId!),
+    let tenant = await db.query.tenants.findFirst({
+      where: eq(schema.tenants.slug, SEED_TENANT_SLUG),
+    });
+    if (!tenant) {
+      [tenant] = await db
+        .insert(schema.tenants)
+        .values({ name: SEED_TENANT_NAME, slug: SEED_TENANT_SLUG })
+        .returning();
+      console.log(`[seed] created tenant ${SEED_TENANT_SLUG} (${tenant!.id})`);
+    }
+
+    let identity = await db.query.userIdentities.findFirst({
+      where: and(
+        eq(schema.userIdentities.provider, 'apple'),
+        eq(schema.userIdentities.providerSubject, SEED_APPLE_SUBJECT),
+      ),
+    });
+    if (!identity) {
+      const [user] = await db
+        .insert(schema.users)
+        .values({ displayName: 'Dev User' })
+        .returning();
+      [identity] = await db
+        .insert(schema.userIdentities)
+        .values({
+          userId: user!.id,
+          provider: 'apple',
+          providerSubject: SEED_APPLE_SUBJECT,
+        })
+        .returning();
+      await db.insert(schema.memberships).values({
+        tenantId: tenant!.id,
+        userId: user!.id,
+        role: 'owner',
+      });
+      console.log(`[seed] created demo Apple identity ${SEED_APPLE_SUBJECT}`);
+    }
+
+    const sampleCount = await db.query.sampleItems.findMany({
+      where: eq(schema.sampleItems.tenantId, tenant!.id),
       columns: { id: true },
       limit: 1,
     });
-    if (noteCount.length === 0) {
-      await db.insert(schema.notes).values([
+    if (sampleCount.length === 0) {
+      await db.insert(schema.sampleItems).values([
         {
-          userId: userId!,
-          title: 'Welcome to nest-svelte-starter',
-          content: 'This is a seeded note. You can edit or delete it.',
+          tenantId: tenant!.id,
+          createdBy: identity.userId,
+          title: 'Welcome to the iOS SaaS scaffold',
+          content: 'This is a tenant-owned sample item.',
         },
         {
-          userId: userId!,
+          tenantId: tenant!.id,
+          createdBy: identity.userId,
           title: 'Outbox demo',
-          content: 'Creating notes through the API also writes an outbox event in the same transaction.',
+          content: 'Creating sample items through the API writes an outbox event in the same transaction.',
         },
       ]);
-      console.log('[seed] created sample notes');
+      console.log('[seed] created sample items');
     } else {
-      console.log('[seed] sample notes already exist');
+      console.log('[seed] sample items already exist');
     }
 
-    console.log(`[seed] done (login: ${SEED_USER_EMAIL} / ${SEED_USER_PASSWORD})`);
+    console.log(
+      `[seed] done (admin login: ${SEED_ADMIN_EMAIL} / ${SEED_ADMIN_PASSWORD}; Apple subject: ${SEED_APPLE_SUBJECT})`,
+    );
   } finally {
     await pool.end();
   }

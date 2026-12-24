@@ -5,6 +5,17 @@ const baseEnv = (): NodeJS.ProcessEnv => ({
   NODE_ENV: 'development',
   DATABASE_URL: 'postgres://user:pass@localhost:5432/db',
   AUTH_JWT_SECRET: 'x'.repeat(48),
+  ADMIN_JWT_SECRET: 'a'.repeat(48),
+});
+
+const productionEnv = (): NodeJS.ProcessEnv => ({
+  ...baseEnv(),
+  NODE_ENV: 'production',
+  AUTH_JWT_SECRET: 'x'.repeat(48),
+  ADMIN_JWT_SECRET: 'a'.repeat(48),
+  WEB_ORIGINS: 'https://admin.example.com',
+  APPLE_CLIENT_IDS: 'cn.example.app,cn.example.service',
+  STORAGE_PUBLIC_BASE_URL: 'https://api.example.com/api/v1/files',
 });
 
 describe('validateEnv', () => {
@@ -17,14 +28,37 @@ describe('validateEnv', () => {
     expect(() => validateEnv({ ...baseEnv(), AUTH_JWT_SECRET: 'too-short' })).toThrow(/32 bytes/);
   });
 
+  it('requires a 32+ byte ADMIN_JWT_SECRET distinct from AUTH_JWT_SECRET', () => {
+    expect(() => validateEnv({ ...baseEnv(), ADMIN_JWT_SECRET: 'short' })).toThrow(/32 bytes/);
+    expect(() => validateEnv({ ...baseEnv(), ADMIN_JWT_SECRET: 'x'.repeat(48) })).toThrow(
+      /ADMIN_JWT_SECRET/,
+    );
+  });
+
   it('refuses placeholder secrets in production', () => {
     expect(() =>
       validateEnv({
-        ...baseEnv(),
-        NODE_ENV: 'production',
+        ...productionEnv(),
         AUTH_JWT_SECRET: 'change-me-to-a-long-random-string-at-least-32-bytes',
       }),
     ).toThrow(/placeholder/);
+    expect(() =>
+      validateEnv({
+        ...productionEnv(),
+        ADMIN_JWT_SECRET: 'change-me-to-a-long-random-string-at-least-32-bytes',
+      }),
+    ).toThrow(/placeholder/);
+  });
+
+  it('requires APPLE_CLIENT_IDS in production', () => {
+    expect(() => validateEnv({ ...productionEnv(), APPLE_CLIENT_IDS: ' , ' })).toThrow(
+      /APPLE_CLIENT_IDS/,
+    );
+    expect(() => validateEnv(productionEnv())).not.toThrow();
+  });
+
+  it('does not require MAIL_SMTP_URL now that mail is removed', () => {
+    expect(() => validateEnv(productionEnv())).not.toThrow();
   });
 
   it('rejects unknown NODE_ENV values', () => {
@@ -33,11 +67,10 @@ describe('validateEnv', () => {
 });
 
 describe('loadAppConfig', () => {
-  it('derives defaults from NODE_ENV, WEB_ORIGINS and auth URLs', () => {
+  it('derives defaults from NODE_ENV and WEB_ORIGINS', () => {
     const previous = { ...process.env };
     Object.assign(process.env, baseEnv(), {
       WEB_ORIGINS: 'https://app.example.com/',
-      AUTH_JWT_SECRET: 'y'.repeat(48),
     });
     delete process.env.API_PORT;
     delete process.env.PORT;
@@ -45,9 +78,12 @@ describe('loadAppConfig', () => {
       const config = loadAppConfig();
       expect(config.port).toBe(4100);
       expect(config.webOrigins).toEqual(['https://app.example.com']);
-      expect(config.auth.emailVerifyUrl).toBe('https://app.example.com/verify-email');
-      expect(config.auth.passwordResetUrl).toBe('https://app.example.com/reset-password');
-      expect(config.mail.smtpUrl).toBeNull();
+      expect(config.auth.jwtAudience).toBe('ios');
+      expect(config.auth.accessTokenTtl).toBe('30m');
+      expect(config.auth.refreshTokenTtl).toBe('90d');
+      expect(config.auth.refreshTokenAbsoluteTtl).toBe('90d');
+      expect(config.admin.jwtTtl).toBe('2h');
+      expect(config.apple.clientIds).toEqual([]);
     } finally {
       process.env = previous;
     }
@@ -60,6 +96,18 @@ describe('loadAppConfig', () => {
     });
     try {
       expect(loadAppConfig().webOrigins).toEqual(['https://a.mypandora.cn', 'https://b.mypandora.cn']);
+    } finally {
+      process.env = previous;
+    }
+  });
+
+  it('parses comma-separated APPLE_CLIENT_IDS', () => {
+    const previous = { ...process.env };
+    Object.assign(process.env, baseEnv(), {
+      APPLE_CLIENT_IDS: ' cn.example.app , cn.example.service , ',
+    });
+    try {
+      expect(loadAppConfig().apple.clientIds).toEqual(['cn.example.app', 'cn.example.service']);
     } finally {
       process.env = previous;
     }
@@ -98,26 +146,11 @@ describe('loadAppConfig', () => {
   });
 });
 
-describe('production mail', () => {
-  it('requires MAIL_SMTP_URL in production', () => {
-    expect(() =>
-      validateEnv({
-        ...baseEnv(),
-        NODE_ENV: 'production',
-        AUTH_JWT_SECRET: 'q'.repeat(48),
-        WEB_ORIGINS: 'https://admin.example.com',
-        MAIL_SMTP_URL: '',
-      }),
-    ).toThrow(/MAIL_SMTP_URL/);
-  });
-
+describe('production config', () => {
   it('requires WEB_ORIGINS in production instead of falling back to localhost', () => {
     expect(() =>
       validateEnv({
-        ...baseEnv(),
-        NODE_ENV: 'production',
-        AUTH_JWT_SECRET: 'q'.repeat(48),
-        MAIL_SMTP_URL: 'smtp://mail.example.com',
+        ...productionEnv(),
         WEB_ORIGINS: '',
       }),
     ).toThrow(/WEB_ORIGINS/);
@@ -126,11 +159,8 @@ describe('production mail', () => {
   it('requires STORAGE_PUBLIC_BASE_URL for local storage in production', () => {
     expect(() =>
       validateEnv({
-        ...baseEnv(),
-        NODE_ENV: 'production',
-        AUTH_JWT_SECRET: 'q'.repeat(48),
-        MAIL_SMTP_URL: 'smtp://mail.example.com',
-        WEB_ORIGINS: 'https://admin.example.com',
+        ...productionEnv(),
+        STORAGE_PUBLIC_BASE_URL: '',
         STORAGE_DRIVER: 'local',
       }),
     ).toThrow(/STORAGE_PUBLIC_BASE_URL/);
@@ -139,11 +169,7 @@ describe('production mail', () => {
   it('requires OSS_CDN_BASE_URL for oss storage in production', () => {
     expect(() =>
       validateEnv({
-        ...baseEnv(),
-        NODE_ENV: 'production',
-        AUTH_JWT_SECRET: 'q'.repeat(48),
-        MAIL_SMTP_URL: 'smtp://mail.example.com',
-        WEB_ORIGINS: 'https://admin.example.com',
+        ...productionEnv(),
         STORAGE_DRIVER: 'oss',
         OSS_REGION: 'cn-hangzhou',
         OSS_BUCKET: 'my-bucket',

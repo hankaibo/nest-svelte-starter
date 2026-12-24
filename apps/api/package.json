@@ -29,7 +29,6 @@
     "@nestjs/common": "^12.7.6",
     "@nestjs/config": "^12.1.2",
     "@nestjs/core": "^12.7.6",
-    "@nestjs/mail": "^1.0.1",
     "@nestjs/outbox": "^1.0.1",
     "@nestjs/platform-express": "^12.7.6",
     "@nestjs/schedule": "^12.0.5",
@@ -57,11 +56,11 @@
     "@types/pg": "^8.18.0",
     "@types/supertest": "^7.2.1",
     "drizzle-kit": "^0.31.8",
+    "oxlint": "^1.99.0",
     "prettier": "^3.10.3",
     "supertest": "^7.3.2",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
-    "vitest": "^5.1.2",
-    "oxlint": "^1.99.0"
+    "vitest": "^5.1.2"
   }
 }

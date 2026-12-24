@@ -17,7 +17,7 @@
 
 <svelte:head>
 	<link rel="icon" href={favicon} />
-	<title>Nest × Svelte Starter</title>
+	<title>管理控制台</title>
 </svelte:head>
 
 <ModeWatcher />

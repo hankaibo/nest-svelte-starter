@@ -1,13 +1,13 @@
 import { Module } from '@nestjs/common';
-import { AccountPolicy } from '@modules/auth/policies/account.policy.js';
 import { FilesModule } from '@modules/files/files.module.js';
+import { TenantsModule } from '@modules/tenants/tenants.module.js';
 import { UsersController } from './users.controller.js';
 import { UsersRepository } from './users.repository.js';
 
 @Module({
-  imports: [FilesModule],
+  imports: [FilesModule, TenantsModule],
   controllers: [UsersController],
-  providers: [UsersRepository, AccountPolicy],
+  providers: [UsersRepository],
   exports: [UsersRepository],
 })
 export class UsersModule {}
