@@ -45,7 +45,13 @@ export class UsersController {
       throw new BadRequestException('file is required');
     }
     const current = await this.users.findById(userId);
-    const updated = await this.users.updateAvatarKey(userId, file.key);
+    let updated: AuthUser | null;
+    try {
+      updated = await this.users.updateAvatarKey(userId, file.key);
+    } catch (error) {
+      await this.filesService.removeKey(file.key);
+      throw error;
+    }
     if (!updated) {
       await this.filesService.removeKey(file.key);
       throw new BadRequestException('Account no longer exists');
