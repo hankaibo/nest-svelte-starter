@@ -1,5 +1,4 @@
-import { sql } from 'drizzle-orm';
-import { pgTable, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import { index, pgTable, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
 import { users } from './users.js';
 
 export const tenants = pgTable('tenants', {
@@ -22,16 +21,14 @@ export const memberships = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
-    role: varchar('role', { length: 20 }).notNull().default('owner'),
+    role: varchar('role', { length: 20 }).notNull().default('member'),
     status: varchar('status', { length: 20 }).notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex('memberships_tenant_user_idx').on(table.tenantId, table.userId),
-    uniqueIndex('memberships_one_active_per_user_idx')
-      .on(table.userId)
-      .where(sql`status = 'active'`),
+    index('memberships_user_id_idx').on(table.userId),
   ],
 );
 

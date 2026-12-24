@@ -18,7 +18,7 @@ import {
   updateTenantProfilePipe,
 } from './dto/apple-sign-in.dto.js';
 import { TenantAuthService } from './tenant-auth.service.js';
-import type { AuthUser } from './tenant-auth.types.js';
+import type { SessionUser } from './tenant-auth.types.js';
 
 @ApiTags('tenant-auth')
 @ApiBearerAuth()
@@ -62,7 +62,7 @@ export class TenantAuthController {
   @Get('me')
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Read the current tenant user' })
-  me(@CurrentUser() user: AuthUser): AuthUser {
+  me(@CurrentUser() user: SessionUser): SessionUser {
     return user;
   }
 
@@ -70,9 +70,9 @@ export class TenantAuthController {
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Update the current tenant user profile' })
   async updateMe(
-    @CurrentUser() user: AuthUser,
+    @CurrentUser() user: SessionUser,
     @Body(updateTenantProfilePipe) body: UpdateTenantProfileInput,
-  ): Promise<AuthUser> {
+  ): Promise<SessionUser> {
     const updated = await this.usersRepository.updateDisplayName(user.id, body.displayName ?? null);
     return updated ?? user;
   }

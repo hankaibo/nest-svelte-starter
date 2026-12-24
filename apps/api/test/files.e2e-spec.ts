@@ -12,6 +12,7 @@ import { configureApp } from '../src/bootstrap.js';
 import { AppleIdTokenVerifier } from '../src/modules/tenant-auth/apple-id-token.verifier.js';
 
 const TABLES = [
+  'public.audit_events',
   'public.sample_items',
   'public.memberships',
   'public.user_identities',

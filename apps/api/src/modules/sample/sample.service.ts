@@ -9,7 +9,7 @@ import type {
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
 import type { SampleItemRow } from '@core/database/schema/index.js';
-import type { AuthUser } from '@modules/tenant-auth/tenant-auth.types.js';
+import type { Membership } from '@modules/tenants/membership.js';
 import { requireTenantId } from '@modules/tenants/tenant-context.js';
 import { SampleRepository, type SampleExecutor } from './sample.repository.js';
 
@@ -40,17 +40,18 @@ export class SampleService {
     private readonly outbox: Outbox<SampleExecutor>,
   ) {}
 
-  async create(user: AuthUser | null, dto: CreateSampleItemInput): Promise<SampleItem> {
-    const tenantId = requireTenantId(user);
+  async create(membership: Membership | null | undefined, dto: CreateSampleItemInput): Promise<SampleItem> {
+    const tenantId = requireTenantId(membership);
+    const userId = membership!.userId;
     const row = await this.db.transaction(async (tx) => {
-      const created = await this.repository.create(tenantId, user!.id, dto, tx);
+      const created = await this.repository.create(tenantId, userId, dto, tx);
       await this.outbox.add(tx, {
         topic: SAMPLE_CREATED_TOPIC,
         key: created.id,
         payload: {
           sampleItemId: created.id,
           tenantId: created.tenantId,
-          createdBy: created.createdBy ?? user!.id,
+          createdBy: created.createdBy ?? userId,
           title: created.title,
         } satisfies SampleCreatedPayload,
       });
@@ -60,31 +61,31 @@ export class SampleService {
   }
 
   async findAll(
-    user: AuthUser | null,
+    membership: Membership | null | undefined,
     query: QuerySampleItemsInput,
   ): Promise<[SampleItem[], number]> {
-    const [rows, total] = await this.repository.findAll(requireTenantId(user), query);
+    const [rows, total] = await this.repository.findAll(requireTenantId(membership), query);
     return [rows.map(toSampleItem), total];
   }
 
-  async findOne(user: AuthUser | null, id: string): Promise<SampleItem> {
-    const row = await this.repository.findOne(requireTenantId(user), id);
+  async findOne(membership: Membership | null | undefined, id: string): Promise<SampleItem> {
+    const row = await this.repository.findOne(requireTenantId(membership), id);
     if (!row) throw new NotFoundException('Sample item not found');
     return toSampleItem(row);
   }
 
   async update(
-    user: AuthUser | null,
+    membership: Membership | null | undefined,
     id: string,
     patch: UpdateSampleItemInput,
   ): Promise<SampleItem> {
-    const row = await this.repository.update(requireTenantId(user), id, patch);
+    const row = await this.repository.update(requireTenantId(membership), id, patch);
     if (!row) throw new NotFoundException('Sample item not found');
     return toSampleItem(row);
   }
 
-  async remove(user: AuthUser | null, id: string): Promise<void> {
-    const row = await this.repository.remove(requireTenantId(user), id);
+  async remove(membership: Membership | null | undefined, id: string): Promise<void> {
+    const row = await this.repository.remove(requireTenantId(membership), id);
     if (!row) throw new NotFoundException('Sample item not found');
   }
 }

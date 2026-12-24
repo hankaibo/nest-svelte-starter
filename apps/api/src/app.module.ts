@@ -17,6 +17,7 @@ import { OutboxMaintenanceService } from '@core/outbox/outbox-maintenance.servic
 import type { DrizzleDb } from '@core/database/database.js';
 import { HealthModule } from '@core/health/health.module.js';
 import { AdminManagementModule } from '@modules/admin-management/admin-management.module.js';
+import { AuditModule } from '@modules/audit/audit.module.js';
 import { FilesModule } from '@modules/files/files.module.js';
 import { PlatformAdminModule } from '@modules/platform-admin/platform-admin.module.js';
 import { SampleModule } from '@modules/sample/sample.module.js';
@@ -94,6 +95,7 @@ import { TenantsModule } from '@modules/tenants/tenants.module.js';
     PlatformAdminModule,
     TenantAuthModule,
     TenantsModule,
+    AuditModule,
     SampleModule,
     AdminManagementModule,
     FilesModule,

@@ -13,3 +13,6 @@ export function createDrizzle(pool: pg.Pool) {
 }
 
 export type DrizzleDb = ReturnType<typeof createDrizzle>;
+
+/** Either the database handle or an open transaction ("tx") passed to `db.transaction`. */
+export type DbExecutor = DrizzleDb | Parameters<Parameters<DrizzleDb['transaction']>[0]>[0];

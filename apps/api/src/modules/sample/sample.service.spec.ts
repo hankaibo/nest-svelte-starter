@@ -3,7 +3,7 @@ import type { Outbox } from '@nestjs/outbox';
 import { describe, expect, it, vi } from 'vitest';
 import type { DrizzleDb } from '@core/database/database.js';
 import type { SampleItemRow } from '@core/database/schema/index.js';
-import type { AuthUser } from '@modules/tenant-auth/tenant-auth.types.js';
+import type { Membership } from '@modules/tenants/membership.js';
 import type { SampleRepository } from './sample.repository.js';
 import { SAMPLE_CREATED_TOPIC, SampleService } from './sample.service.js';
 
@@ -11,20 +11,18 @@ const TENANT_A = '22222222-2222-4222-8222-222222222222';
 const TENANT_B = '33333333-3333-4333-8333-333333333333';
 const ITEM_ID = '44444444-4444-4444-8444-444444444444';
 
-const user = (tenantId = TENANT_A): AuthUser => ({
-  id: '11111111-1111-4111-8111-111111111111',
-  displayName: 'Owner',
+const USER_ID = '11111111-1111-4111-8111-111111111111';
+
+const user = (tenantId = TENANT_A): Membership => ({
   tenantId,
-  role: 'owner',
-  avatarKey: null,
-  avatarUrl: null,
-  createdAt: '2026-01-01T00:00:00.000Z',
+  userId: USER_ID,
+  role: 'member',
 });
 
 const row: SampleItemRow = {
   id: ITEM_ID,
   tenantId: TENANT_A,
-  createdBy: user().id,
+  createdBy: USER_ID,
   title: 'First item',
   content: 'Hello',
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -55,16 +53,16 @@ describe('SampleService', () => {
     const { db, tx, repository, outbox, service } = setup();
     const result = await service.create(user(), { title: 'First item', content: 'Hello' });
     expect(db.transaction).toHaveBeenCalledTimes(1);
-    expect(repository.create).toHaveBeenCalledWith(TENANT_A, user().id, { title: 'First item', content: 'Hello' }, tx);
+    expect(repository.create).toHaveBeenCalledWith(TENANT_A, USER_ID, { title: 'First item', content: 'Hello' }, tx);
     expect(outbox.add).toHaveBeenCalledWith(tx, {
       topic: SAMPLE_CREATED_TOPIC,
       key: row.id,
-      payload: { sampleItemId: row.id, tenantId: TENANT_A, createdBy: user().id, title: row.title },
+      payload: { sampleItemId: row.id, tenantId: TENANT_A, createdBy: USER_ID, title: row.title },
     });
     expect(result).toEqual({
       id: row.id,
       tenantId: TENANT_A,
-      createdBy: user().id,
+      createdBy: USER_ID,
       title: 'First item',
       content: 'Hello',
       createdAt: row.createdAt.toISOString(),

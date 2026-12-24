@@ -19,8 +19,6 @@ export const updateTenantProfileSchema = z.object({
 export const tenantAuthUserSchema = z.object({
   id: uuidSchema,
   displayName: z.string().nullable(),
-  tenantId: uuidSchema,
-  role: z.enum(TENANT_ROLE_VALUES),
   avatarKey: z.string().nullable(),
   avatarUrl: z.string().nullable(),
   createdAt: z.string().datetime()
@@ -38,7 +36,7 @@ export const appleSignInResponseSchema = tokenPairSchema.extend({
 export type AppleSignInInput = z.infer<typeof appleSignInSchema>;
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
 export type UpdateTenantProfileInput = z.infer<typeof updateTenantProfileSchema>;
-export type TenantRole = z.infer<typeof tenantAuthUserSchema>['role'];
+export type TenantRole = (typeof TENANT_ROLE_VALUES)[number];
 export type TenantAuthUser = z.infer<typeof tenantAuthUserSchema>;
 export type TokenPair = z.infer<typeof tokenPairSchema>;
 export type AppleSignInResponse = z.infer<typeof appleSignInResponseSchema>;

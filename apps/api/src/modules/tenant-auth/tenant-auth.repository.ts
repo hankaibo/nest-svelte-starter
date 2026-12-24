@@ -1,23 +1,8 @@
-import { randomBytes } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, isNull } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
-import {
-  memberships,
-  tenants,
-  userIdentities,
-  users,
-  type MembershipRow,
-  type TenantRow,
-  type UserRow,
-} from '@core/database/schema/index.js';
-
-export interface AppleUserContext {
-  user: UserRow;
-  tenant: TenantRow;
-  membership: MembershipRow;
-}
+import { userIdentities, users, type UserRow } from '@core/database/schema/index.js';
 
 export interface AppleUserInput {
   sub: string;
@@ -27,31 +12,22 @@ export interface AppleUserInput {
 
 export type TenantAuthExecutor = DrizzleDb | Parameters<Parameters<DrizzleDb['transaction']>[0]>[0];
 
-function slugify(value: string): string {
-  const base = value
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 40);
-  return base || 'tenant';
-}
-
 @Injectable()
 export class TenantAuthRepository {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
-  async findOrCreateAppleUser(input: AppleUserInput): Promise<AppleUserContext | null> {
+  /** Creates the identity only; tenant membership is always explicit (POST /tenants or a tenant extension). */
+  async findOrCreateAppleUser(input: AppleUserInput): Promise<UserRow | null> {
     const existing = await this.findIdentityUserId(input.sub);
     if (existing) {
-      return this.loadActiveContext(existing, this.db);
+      return this.findActiveUser(existing, this.db);
     }
 
     try {
       return await this.db.transaction(async (tx) => {
         const concurrent = await this.findIdentityUserId(input.sub, tx);
         if (concurrent) {
-          return this.loadActiveContext(concurrent, tx);
+          return this.findActiveUser(concurrent, tx);
         }
 
         const label = input.displayName?.trim() || input.email?.split('@')[0] || 'Owner';
@@ -65,24 +41,13 @@ export class TenantAuthRepository {
           providerSubject: input.sub,
           email: input.email ?? null,
         });
-        const [tenant] = await tx
-          .insert(tenants)
-          .values({
-            name: `${label.slice(0, 100)}'s workspace`.slice(0, 120),
-            slug: `${slugify(label)}-${randomBytes(3).toString('hex')}`,
-          })
-          .returning();
-        const [membership] = await tx
-          .insert(memberships)
-          .values({ tenantId: tenant!.id, userId: user!.id, role: 'owner' })
-          .returning();
-        return { user: user!, tenant: tenant!, membership: membership! };
+        return user!;
       });
     } catch (error) {
-      // Another sign-in created the identity concurrently: load the winner's context.
+      // Another sign-in created the identity concurrently: load the winner's user.
       const concurrent = await this.findIdentityUserId(input.sub);
       if (concurrent) {
-        return this.loadActiveContext(concurrent, this.db);
+        return this.findActiveUser(concurrent, this.db);
       }
       throw error;
     }
@@ -97,20 +62,12 @@ export class TenantAuthRepository {
     return row?.userId ?? null;
   }
 
-  private async loadActiveContext(
-    userId: string,
-    conn: TenantAuthExecutor,
-  ): Promise<AppleUserContext | null> {
+  private async findActiveUser(userId: string, conn: TenantAuthExecutor): Promise<UserRow | null> {
     const [row] = await conn
-      .select({ user: users, tenant: tenants, membership: memberships })
+      .select()
       .from(users)
-      .innerJoin(
-        memberships,
-        and(eq(memberships.userId, users.id), eq(memberships.status, 'active')),
-      )
-      .innerJoin(tenants, and(eq(tenants.id, memberships.tenantId), eq(tenants.status, 'active')))
       .where(and(eq(users.id, userId), isNull(users.disabledAt)))
       .limit(1);
-    return row ? { user: row.user, tenant: row.tenant, membership: row.membership } : null;
+    return row ?? null;
   }
 }

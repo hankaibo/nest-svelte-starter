@@ -20,10 +20,11 @@ describe('TenantPolicy', () => {
     expect(policy.signedIn(null)).toBe(false);
   });
 
-  it('allows owner and admin to manage members, rejects member and null', () => {
+  it('allows owner and admin to manage members, rejects member, role-less and null', () => {
     expect(policy.manageMembers(user('owner'))).toBe(true);
     expect(policy.manageMembers(user('admin'))).toBe(true);
     expect(policy.manageMembers(user('member'))).toBe(false);
+    expect(policy.manageMembers(user(undefined))).toBe(false);
     expect(policy.manageMembers(null)).toBe(false);
   });
 });

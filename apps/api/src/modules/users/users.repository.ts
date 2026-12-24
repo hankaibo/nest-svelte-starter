@@ -3,25 +3,17 @@ import { Storage } from '@nestjs/storage';
 import { and, desc, eq, ilike, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
-import { memberships, tenants, users, type UserRow } from '@core/database/schema/index.js';
-import { TENANT_ROLE_VALUES, type TenantRole } from '@starter/contracts';
-import type { AuthUser } from '@modules/tenant-auth/tenant-auth.types.js';
+import { users, type UserRow } from '@core/database/schema/index.js';
+import type { SessionUser } from '@modules/tenant-auth/tenant-auth.types.js';
 
 export type DbExecutor = DrizzleDb | Parameters<Parameters<DrizzleDb['transaction']>[0]>[0];
 
 const escapeLike = (value: string): string => value.replace(/[\\%_]/g, '\\$&');
 
-function toAuthUser(
-  row: UserRow,
-  tenantId: string,
-  role: string,
-  storage: Storage,
-): AuthUser {
+function toSessionUser(row: UserRow, storage: Storage): SessionUser {
   return {
     id: row.id,
     displayName: row.displayName ?? null,
-    tenantId,
-    role: TENANT_ROLE_VALUES.includes(role as TenantRole) ? (role as TenantRole) : 'member',
     avatarKey: row.avatarKey ?? null,
     avatarUrl: row.avatarKey ? storage.disk().url(row.avatarKey) : null,
     createdAt: row.createdAt.toISOString(),
@@ -35,19 +27,14 @@ export class UsersRepository {
     private readonly storage: Storage,
   ) {}
 
-  /** Active user with exactly one active membership in an active tenant. */
-  async findAuthUser(userId: string, conn: DbExecutor = this.db): Promise<AuthUser | null> {
+  /** Active user identity only; tenant membership is resolved by TenantGuard per request. */
+  async findSessionUser(userId: string, conn: DbExecutor = this.db): Promise<SessionUser | null> {
     const [row] = await conn
-      .select({ user: users, membership: memberships })
+      .select()
       .from(users)
-      .innerJoin(
-        memberships,
-        and(eq(memberships.userId, users.id), eq(memberships.status, 'active')),
-      )
-      .innerJoin(tenants, and(eq(tenants.id, memberships.tenantId), eq(tenants.status, 'active')))
       .where(and(eq(users.id, userId), isNull(users.disabledAt)))
       .limit(1);
-    return row ? toAuthUser(row.user, row.membership.tenantId, row.membership.role, this.storage) : null;
+    return row ? toSessionUser(row, this.storage) : null;
   }
 
   async findById(userId: string): Promise<UserRow | null> {
@@ -76,24 +63,24 @@ export class UsersRepository {
     return [rows, count];
   }
 
-  async updateDisplayName(userId: string, displayName: string | null): Promise<AuthUser | null> {
+  async updateDisplayName(userId: string, displayName: string | null): Promise<SessionUser | null> {
     const rows = await this.db
       .update(users)
       .set({ displayName, updatedAt: new Date() })
       .where(and(eq(users.id, userId), isNull(users.disabledAt)))
       .returning({ id: users.id });
     if (rows.length === 0) return null;
-    return this.findAuthUser(userId);
+    return this.findSessionUser(userId);
   }
 
-  async updateAvatarKey(userId: string, avatarKey: string | null): Promise<AuthUser | null> {
+  async updateAvatarKey(userId: string, avatarKey: string | null): Promise<SessionUser | null> {
     const rows = await this.db
       .update(users)
       .set({ avatarKey, updatedAt: new Date() })
       .where(and(eq(users.id, userId), isNull(users.disabledAt)))
       .returning({ id: users.id });
     if (rows.length === 0) return null;
-    return this.findAuthUser(userId);
+    return this.findSessionUser(userId);
   }
 
   async setDisabled(userId: string, disabled: boolean, conn: DbExecutor = this.db): Promise<UserRow | null> {

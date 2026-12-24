@@ -24,6 +24,46 @@ export const tenantMemberSchema = z.object({
   createdAt: z.string().datetime()
 });
 
+export const createTenantSchema = z.object({
+  name: z.string().trim().min(1).max(100)
+});
+
+export const updateTenantSchema = z.object({
+  name: z.string().trim().min(1).max(100)
+});
+
+/** A tenant the caller belongs to (GET /tenants, POST /tenants). */
+export const myTenantSchema = z.object({
+  id: uuidSchema,
+  name: z.string(),
+  slug: z.string(),
+  role: z.enum(TENANT_ROLE_VALUES),
+  joinedAt: z.string().datetime()
+});
+
+export const changeMemberRoleSchema = z.object({
+  role: z.enum(TENANT_ROLE_VALUES)
+});
+
+export const auditEventSchema = z.object({
+  id: uuidSchema,
+  tenantId: uuidSchema,
+  actorId: uuidSchema.nullable(),
+  action: z.string(),
+  data: z.record(z.string(), z.unknown()),
+  createdAt: z.string().datetime()
+});
+
+export const auditEventQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50)
+});
+
 export type Tenant = z.infer<typeof tenantSchema>;
 export type TenantStatus = z.infer<typeof tenantSchema>['status'];
 export type TenantMember = z.infer<typeof tenantMemberSchema>;
+export type CreateTenantInput = z.infer<typeof createTenantSchema>;
+export type UpdateTenantInput = z.infer<typeof updateTenantSchema>;
+export type MyTenant = z.infer<typeof myTenantSchema>;
+export type ChangeMemberRoleInput = z.infer<typeof changeMemberRoleSchema>;
+export type AuditEvent = z.infer<typeof auditEventSchema>;
+export type AuditEventQuery = z.infer<typeof auditEventQuerySchema>;

@@ -10,6 +10,7 @@ describe('iOS SaaS scaffold schema', () => {
       .map((value) => getTableName(value as never))
       .sort();
     expect(tables).toEqual([
+      'audit_events',
       'memberships',
       'platform_admins',
       'refresh_tokens',
@@ -51,13 +52,24 @@ describe('iOS SaaS scaffold schema', () => {
     ]);
     expect(Object.keys(getTableColumns(schema.sampleItems))).toContain('tenantId');
     expect(Object.keys(getTableColumns(schema.refreshTokens))).toContain('familyId');
+    expect(Object.keys(getTableColumns(schema.auditEvents))).toEqual([
+      'id',
+      'tenantId',
+      'actorId',
+      'action',
+      'data',
+      'createdAt',
+    ]);
   });
 
-  it('enforces one active membership per user and unique Apple subjects', () => {
+  it('allows a user to belong to several tenants and unique Apple subjects', () => {
     const memberships = getTableConfig(schema.memberships);
-    const activeIndex = memberships.indexes.find((index) => index.config.name === 'memberships_one_active_per_user_idx');
-    expect(activeIndex?.config.unique).toBe(true);
-    expect(activeIndex?.config.where).toBeDefined();
+    const singleTenantIndex = memberships.indexes.find(
+      (index) => index.config.name === 'memberships_one_active_per_user_idx',
+    );
+    expect(singleTenantIndex).toBeUndefined();
+    const tenantUserIndex = memberships.indexes.find((index) => index.config.name === 'memberships_tenant_user_idx');
+    expect(tenantUserIndex?.config.unique).toBe(true);
 
     const identities = getTableConfig(schema.userIdentities);
     const identityIndex = identities.indexes.find(

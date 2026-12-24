@@ -5,7 +5,7 @@ import {
   RefreshTokenError,
   TokenService,
 } from '@nestjs/authentication';
-import type { MembershipRow, TenantRow, UserRow } from '@core/database/schema/index.js';
+import type { UserRow } from '@core/database/schema/index.js';
 import { describe, expect, it, vi } from 'vitest';
 import { FilesService } from '@modules/files/files.service.js';
 import type { AppleIdTokenVerifier } from './apple-id-token.verifier.js';
@@ -20,24 +20,6 @@ const user: UserRow = {
   createdAt: new Date('2026-01-01T00:00:00.000Z'),
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 };
-const tenant: TenantRow = {
-  id: '22222222-2222-4222-8222-222222222222',
-  name: 'Demo',
-  slug: 'demo-abcd',
-  status: 'active',
-  plan: 'free',
-  createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-};
-const membership: MembershipRow = {
-  id: '33333333-3333-4333-8333-333333333333',
-  tenantId: tenant.id,
-  userId: user.id,
-  role: 'owner',
-  status: 'active',
-  createdAt: new Date('2026-01-01T00:00:00.000Z'),
-  updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-};
 
 const filesService = {
   publicUrl: (key: string) => `https://api.test/files/${key}`,
@@ -49,9 +31,9 @@ const verifier = {
 } as unknown as AppleIdTokenVerifier;
 
 describe('TenantAuthService', () => {
-  it('issues a token pair with tenant claims on first Apple sign-in', async () => {
+  it('issues a token pair without tenant claims on first Apple sign-in', async () => {
     const repository = {
-      findOrCreateAppleUser: vi.fn().mockResolvedValue({ user, tenant, membership }),
+      findOrCreateAppleUser: vi.fn().mockResolvedValue(user),
     } as unknown as TenantAuthRepository;
     const tokenService = {
       issue: vi.fn().mockResolvedValue({ accessToken: 'access.jwt', refreshToken: 'refresh.opaque' }),
@@ -64,8 +46,6 @@ describe('TenantAuthService', () => {
       user: {
         id: user.id,
         displayName: 'Owner',
-        tenantId: tenant.id,
-        role: 'owner',
         avatarKey: null,
         avatarUrl: null,
         createdAt: user.createdAt.toISOString(),
@@ -76,10 +56,7 @@ describe('TenantAuthService', () => {
       email: 'owner@example.com',
       displayName: 'Owner',
     });
-    expect(tokenService.issue).toHaveBeenCalledWith(user.id, {
-      claims: { tenantId: tenant.id, role: 'owner' },
-      method: 'apple',
-    });
+    expect(tokenService.issue).toHaveBeenCalledWith(user.id, { method: 'apple' });
   });
 
   it('rejects disabled users with 401', async () => {
@@ -123,10 +100,7 @@ describe('refresh token lifecycle with TokenService', () => {
 
   it('rotates on refresh and revokes the whole family on reuse', async () => {
     const tokens = createService();
-    const first = await tokens.issue(user.id, {
-      claims: { tenantId: tenant.id, role: 'owner' },
-      method: 'apple',
-    });
+    const first = await tokens.issue(user.id, { method: 'apple' });
     const second = await tokens.refresh(first.refreshToken);
     expect(second.accessToken).toBeTruthy();
     expect(second.refreshToken).not.toBe(first.refreshToken);
@@ -137,7 +111,7 @@ describe('refresh token lifecycle with TokenService', () => {
 
   it('revokes the family explicitly', async () => {
     const tokens = createService();
-    const pair = await tokens.issue(user.id, { claims: { tenantId: tenant.id, role: 'owner' } });
+    const pair = await tokens.issue(user.id);
     await expect(tokens.revoke(pair.refreshToken)).resolves.toBe(true);
     await expect(tokens.refresh(pair.refreshToken)).rejects.toBeInstanceOf(RefreshTokenError);
   });
