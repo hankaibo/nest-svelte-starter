@@ -7,5 +7,6 @@ describe('AdminTenantsPanel', () => {
 		const { body } = render(AdminTenantsPanel);
 		expect(body).toContain('租户管理');
 		expect(body).toContain('搜索');
+		expect(body).toContain('调整套餐');
 	});
 });

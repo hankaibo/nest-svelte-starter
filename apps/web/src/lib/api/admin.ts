@@ -6,9 +6,14 @@ import type {
 	AdminUserDetail,
 	HealthResult,
 	Paginated,
+	Plan,
+	ReplaceQuotaOverridesInput,
 	SetTenantStatusInput,
 	SetTenantUserStatusInput,
-	Tenant
+	Tenant,
+	TenantEntitlements,
+	TenantUsage,
+	UpdateTenantPlanInput
 } from './types.js';
 
 function queryString(params: Partial<AdminQuery> = {}): string {
@@ -36,6 +41,29 @@ export const adminApi = {
 
 	setTenantStatus(id: string, input: SetTenantStatusInput) {
 		return api<Tenant>(`/admin/tenants/${id}/status`, { method: 'PATCH', body: input });
+	},
+
+	listPlans() {
+		return api<Plan[]>('/admin/plans');
+	},
+
+	getTenantEntitlements(id: string) {
+		return api<TenantEntitlements>(`/admin/tenants/${id}/entitlements`);
+	},
+
+	setTenantPlan(id: string, input: UpdateTenantPlanInput) {
+		return api<Tenant>(`/admin/tenants/${id}/plan`, { method: 'PUT', body: input });
+	},
+
+	replaceTenantQuotaOverrides(id: string, input: ReplaceQuotaOverridesInput) {
+		return api<TenantEntitlements>(`/admin/tenants/${id}/quota-overrides`, {
+			method: 'PUT',
+			body: input
+		});
+	},
+
+	getTenantUsage(id: string) {
+		return api<TenantUsage>(`/admin/tenants/${id}/usage`);
 	},
 
 	listUsers(params: Partial<AdminQuery> = {}) {

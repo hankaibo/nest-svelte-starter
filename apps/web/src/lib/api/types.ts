@@ -8,11 +8,20 @@ export type {
 	AdminUserDetail,
 	AdminUserMembership,
 	Paginated,
+	Plan,
+	PlanLimitKey,
+	PlanLimits,
+	QuotaOverrideInput,
+	ReplaceQuotaOverridesInput,
 	SetTenantStatusInput,
 	SetTenantUserStatusInput,
 	Tenant,
+	TenantEntitlements,
 	TenantMember,
-	TenantStatus
+	TenantQuotaOverride,
+	TenantStatus,
+	TenantUsage,
+	UpdateTenantPlanInput
 } from '@starter/contracts';
 
 export interface HealthResult {
