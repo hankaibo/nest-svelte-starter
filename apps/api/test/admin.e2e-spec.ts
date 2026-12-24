@@ -59,6 +59,11 @@ describe('platform admin management (e2e)', () => {
       .send({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
     expect(signIn.status).toBe(200);
     adminToken = signIn.body.accessToken;
+    const me = await request(app.getHttpServer())
+      .get('/api/v1/admin/auth/me')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(me.status).toBe(200);
+    expect(me.body.email).toBe(ADMIN_EMAIL);
   });
 
   afterAll(async () => {
