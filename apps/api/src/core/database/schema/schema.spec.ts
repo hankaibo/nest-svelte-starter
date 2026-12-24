@@ -12,6 +12,7 @@ describe('iOS SaaS scaffold schema', () => {
     expect(tables).toEqual([
       'ai_usage_counters',
       'audit_events',
+      'files',
       'memberships',
       'plans',
       'platform_admins',
@@ -96,6 +97,20 @@ describe('iOS SaaS scaffold schema', () => {
       'outputTokens',
       'totalTokens',
       'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.files))).toEqual([
+      'id',
+      'tenantId',
+      'uploadedBy',
+      'key',
+      'sizeBytes',
+      'contentType',
+      'sha256',
+      'purpose',
+      'visibility',
+      'status',
+      'createdAt',
+      'deletedAt',
     ]);
     const tenantPlan = getTableConfig(schema.tenants).foreignKeys.find(
       (fk) => fk.getName() === 'tenants_plan_plans_code_fk',

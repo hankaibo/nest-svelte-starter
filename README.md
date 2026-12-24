@@ -43,7 +43,7 @@ nest-svelte-starter/
 │   │   │   │   ├── entitlements/ # 套餐(plans)、配额覆写、用量查询与 EntitlementService.assertAllowed
 │   │   │   │   ├── audit/      # 审计写入 helper（同事务）+ 审计读取接口
 │   │   │   │   ├── sample/     # 示例资源：/tenants/:tenantId/sample-items + outbox
-│   │   │   │   ├── files/      # 通用文件上传/公开读取
+│   │   │   │   ├── files/      # 租户文件上传/签名 URL/配额/头像
 │   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
 │   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members / entitlements）
 │   └── web/                      # SvelteKit 前端（默认 5180）
@@ -71,7 +71,7 @@ cp .env.example .env
 
 # 编辑 .env：至少填好 DATABASE_URL、AUTH_JWT_SECRET、ADMIN_JWT_SECRET、APPLE_CLIENT_IDS
 # 生成密钥：openssl rand -base64 32
-# 生产环境必须设置 WEB_ORIGINS 与（local 存储时）STORAGE_PUBLIC_BASE_URL
+# 生产环境必须设置 WEB_ORIGINS 与（local 存储时）STORAGE_PUBLIC_BASE_URL、FILE_SIGNING_SECRET（≥32 字节）
 
 pnpm db:migrate
 pnpm db:seed    # 可选：创建本地开发种子数据（幂等）
@@ -160,7 +160,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - `EntitlementService`：`getEntitlements(tenantId)` / `getLimits(tenantId)` / `getUsage(tenantId)` / `assertAllowed(tenantId, need)`。超限抛 `ForbiddenException`，异常过滤器原样透传 `{ statusCode: 403, message, code: 'QUOTA_EXCEEDED', resource }`（`resource` ∈ `storage`/`aiTokens`/`aiCalls`/`stores`/`members`）。
 - `assertAllowed` 的 `need`：`{ kind:'storage', addBytes }`（`addBytes <= 0` 永远放行，降级后仍可删除）、`{ kind:'aiTokens', tokens }`、`{ kind:'aiCalls', calls? }`（默认 1）、`{ kind:'members', additional? }`（默认 1，统计 active membership）、`{ kind:'stores', current, additional? }`（P1 尚无 `stores` 表，调用方传当前数量；Part B 接入）。
 - 降级/覆写降低限额**不删数据、不改账本**：旧数据可读，只阻止新增；`GET /tenants/:tenantId/usage` 在超限时仍返回真实 `usedBytes`/`tokens`（可大于 `limit`）。
-- 用量账本写入方留给 P2（文件写 `tenant_usage`）与 P3（AI 写 `ai_usage_counters`，`period` 为 UTC 自然月 `YYYY-MM`，`periodEnd` 为下月 1 日 00:00 UTC）；P1 未写入时 `GET usage` 返回 0。
+- 用量账本：`tenant_usage.storage_bytes` 由 P2 文件模块在业务事务内维护（删除释放，每日 03:00 重算修复漂移）；`ai_usage_counters` 留给 P3（`period` 为 UTC 自然月 `YYYY-MM`，`periodEnd` 为下月 1 日 00:00 UTC）。
 
 **示例资源（租户域，路径带租户）**
 
@@ -169,13 +169,25 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | POST/GET | `/api/v1/tenants/:tenantId/sample-items` | 创建 / 列表（分页 `page/limit/search`） |
 | GET/PATCH/DELETE | `/api/v1/tenants/:tenantId/sample-items/:id` | 详情 / 更新 / 删除；写入与 outbox 消息（topic `sample.created`）同事务提交，consumer `sample-audit-log` 消费 |
 
-**文件与头像（租户域，Bearer 租户 JWT）**
+**文件与头像（P2 空间服务）**
+
+- `files` 表存元数据（`purpose`、`visibility = private|public`、`status = active|deleted`、`sizeBytes`、`contentType`、`sha256`、`uploadedBy`），对象 key 为 `tenants/<tenantId>/<visibility>/<uuid>.<ext>`；私有对象不放公开地址。
+- 上传流程：配额预检（超限 → **413** `{ statusCode: 413, code: 'QUOTA_EXCEEDED', resource: 'storage' }`）→ 写对象 → 事务内 `SELECT ... FOR UPDATE` 锁租户行复查 `tenant_usage`、插 `files`、累加用量；复查失败或事务失败会删除刚写入的对象。单文件上限 10 MiB（内存缓冲），按字节签名识别 JPEG/PNG/WebP/HEIC，拒绝 SVG/GIF/PDF/AVIF 与伪造 `Content-Type`。
+- 角色：member 只能上传/读取私有文件，且只能删除自己上传的文件；上传 `public` 文件与删除他人文件需 admin+。删除是软删 + 同事务扣减用量 + outbox `file.deleted`（consumer `files-object-cleanup` 异步删除存储对象）。
+- 读取：私有文件由 `GET /tenants/:tenantId/files/:id/url` 返回 10 分钟有效的签名 URL（LocalDisk 指向匿名路由 `GET /api/v1/files/content?key=…&expires=…&signature=…`；OSS 走原生 presign）；公开文件返回永久 URL `/api/v1/files/tenants/:tenantId/public/<file>`，该路由回查 DB 只放行 active + public，软删后立即 404。
+- LocalDisk 签名配置：`FILE_SIGNING_SECRET`（≥32 字节，local 生产必填；`FILE_SIGNING_SECRET_PREVIOUS` 轮换期间只验不签），`STORAGE_SIGNED_URL_BASE_URL` 默认 `${STORAGE_PUBLIC_BASE_URL}/content`；开发/测试未配密钥时由 `AUTH_JWT_SECRET` 派生。
+- 每日 03:00 `FilesMaintenanceService.reconcileStorageUsage()` 按 active `files` 重算 `tenant_usage.storage_bytes` 修复漂移（单测/e2e 可直接调用该方法）。
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/v1/files` | 通用上传（5 MiB，PNG/JPEG/WebP，无 SVG，key 为 UUID） |
-| GET | `/api/v1/files/:key` | 公开读取（`Cross-Origin-Resource-Policy: cross-origin`） |
-| POST/DELETE | `/api/v1/users/me/avatar` | 头像上传（2 MiB）/ 移除（`users.avatar_key` 仅存 key） |
+| POST | `/api/v1/tenants/:tenantId/files` | multipart 上传（`file`、`purpose`、`visibility` 默认 `private`）；返回元数据，不含存储 key / URL |
+| GET | `/api/v1/tenants/:tenantId/files?purpose=&cursor=&limit=` | 仅 active；按 `(createdAt desc, id desc)` 游标分页，默认 50、上限 100 |
+| GET | `/api/v1/tenants/:tenantId/files/:id/url` | `{ url, visibility, expiresAt }`（public 的 `expiresAt` 为 `null`） |
+| DELETE | `/api/v1/tenants/:tenantId/files/:id` | 软删（上传者或 admin+），204 并释放配额 |
+| GET | `/api/v1/files/content` | 匿名校验本地签名 URL（无效/过期/方法不符 → 403） |
+| GET | `/api/v1/files/tenants/:tenantId/public/:filename` | 匿名读取 active 公开文件（`Cross-Origin-Resource-Policy: cross-origin`） |
+| GET | `/api/v1/files/:key` | 兼容旧头像的平铺 key（UUID.ext）公开读取 |
+| POST/DELETE | `/api/v1/users/me/avatar` | 头像上传（2 MiB）/ 移除（独立端点，继续使用旧平铺 key；`users.avatar_key` 仅存 key） |
 
 管理台已在租户「详情」中展示并编辑套餐、用量与配额覆写；仍未实现的能力（AI 配置、管理员审计日志、文件存储概览）不提供假数据，只在 Web 中以占位卡片标注将需要的接口。
 
@@ -186,9 +198,10 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 租户数据隔离：路径必须带 `/tenants/:tenantId`，`TenantGuard` 校验 active membership + active tenant；repository 层再按 `tenant_id` 过滤；跨租户 404。
 - 审计与最后 owner 保护：`audit_events` 与业务变更同事务；并发降级/移除 owner 不会出现 0 个 owner。
 - 权益与配额：套餐 + 配额覆写 + 用量账本三张表；`EntitlementService.assertAllowed` 统一抛 `403 QUOTA_EXCEEDED`；降级不删数据、可读可删不可新增。
+- 空间服务（P2）：租户文件按 `purpose` 分类、软删释放配额、私有文件签名 URL / 公开文件 DB 校验、上传超配额 413、outbox 异步删对象、每日重算修复。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情（成员 + 用量 + 改套餐 + 配额覆写）→ 启停（tenant/user status patch）→ 平台健康卡片；管理能力通过 Bearer token 传递，不依赖 cookie。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements，含 10 租户并发 owner 降级/对抗用例、降级与配额覆写用例）。
+- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements，含 10 租户并发 owner 降级/对抗用例、降级与配额覆写用例、文件配额 413/签名 URL 过期/跨租户/重算用例）。
 
 ## 常用脚本（根目录）
 
@@ -220,7 +233,7 @@ createdb nest_svelte_starter_test
 TEST_DATABASE_URL=postgres://<user>@localhost:5432/nest_svelte_starter_test pnpm --filter api test:e2e
 ```
 
-- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members,entitlements}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖；`members` 直接签发 token 以绕过 SIWA 的 10 次/分钟限流）。
+- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members,entitlements}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖；`members` 与 `files` 直接插 user 并用 `TokenService.issue()` 签发 token 以绕过 SIWA 的 10 次/分钟限流；`files` 用 100 字节的 `storageBytes` 覆写验证超配额 413、删除释放、签名 URL 过期 403、跨租户 404 与重算修复）。
 - Web 单元测试位于 `apps/web/src/**/*.spec.ts`。
 
 ## 生产部署（推荐：Cloudflare + 单台 ECS）
@@ -237,7 +250,7 @@ pm2 start ecosystem.config.cjs
 pm2 save
 ```
 
-关键环境变量（见 `.env.example`）：`NODE_ENV=production`、`DATABASE_URL`、`AUTH_JWT_SECRET`、`ADMIN_JWT_SECRET`、`APPLE_CLIENT_IDS`、`WEB_ORIGINS`、`TRUST_PROXY=true`（位于反向代理后时），local 存储时需 `STORAGE_PUBLIC_BASE_URL`。
+关键环境变量（见 `.env.example`）：`NODE_ENV=production`、`DATABASE_URL`、`AUTH_JWT_SECRET`、`ADMIN_JWT_SECRET`、`APPLE_CLIENT_IDS`、`WEB_ORIGINS`、`TRUST_PROXY=true`（位于反向代理后时）；local 存储时还需 `STORAGE_PUBLIC_BASE_URL` 与 `FILE_SIGNING_SECRET`（≥32 字节，轮换可用 `FILE_SIGNING_SECRET_PREVIOUS`）。
 
 ### 2) Web（Cloudflare）
 

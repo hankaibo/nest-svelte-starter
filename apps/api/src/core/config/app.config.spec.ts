@@ -16,6 +16,7 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   WEB_ORIGINS: 'https://admin.example.com',
   APPLE_CLIENT_IDS: 'cn.example.app,cn.example.service',
   STORAGE_PUBLIC_BASE_URL: 'https://api.example.com/api/v1/files',
+  FILE_SIGNING_SECRET: 's'.repeat(40),
 });
 
 describe('validateEnv', () => {
@@ -59,6 +60,32 @@ describe('validateEnv', () => {
 
   it('does not require MAIL_SMTP_URL now that mail is removed', () => {
     expect(() => validateEnv(productionEnv())).not.toThrow();
+  });
+
+  it('requires a non-placeholder 32+ byte FILE_SIGNING_SECRET in production local storage', () => {
+    expect(() => validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET: '' })).toThrow(/FILE_SIGNING_SECRET/);
+    expect(() => validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET: 'too-short' })).toThrow(/32 bytes/);
+    expect(() =>
+      validateEnv({
+        ...productionEnv(),
+        FILE_SIGNING_SECRET: 'change-me-to-a-long-random-string-at-least-32-bytes',
+      }),
+    ).toThrow(/placeholder/);
+    expect(() =>
+      validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET: undefined, STORAGE_DRIVER: 'oss' }),
+    ).not.toThrow(/FILE_SIGNING_SECRET/);
+  });
+
+  it('validates optional signed URL base URLs and previous signing keys', () => {
+    expect(() =>
+      validateEnv({ ...productionEnv(), STORAGE_SIGNED_URL_BASE_URL: 'https://api.example.com/files/content' }),
+    ).not.toThrow();
+    expect(() =>
+      validateEnv({ ...productionEnv(), STORAGE_SIGNED_URL_BASE_URL: 'https://api.example.com/files?x=1' }),
+    ).toThrow(/STORAGE_SIGNED_URL_BASE_URL/);
+    expect(() =>
+      validateEnv({ ...productionEnv(), FILE_SIGNING_SECRET_PREVIOUS: 'short' }),
+    ).toThrow(/FILE_SIGNING_SECRET_PREVIOUS/);
   });
 
   it('rejects unknown NODE_ENV values', () => {

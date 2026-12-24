@@ -1,68 +1,86 @@
 import {
-  BadRequestException,
+  Body,
   Controller,
+  Delete,
   Get,
+  HttpCode,
   Param,
+  ParseUUIDPipe,
   Post,
-  Req,
-  Res,
+  Query,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { AuthenticationGuard, Public } from '@nestjs/authentication';
+import { AuthenticationGuard } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Storage, serveFile, uploadToDisk, type StoredUpload } from '@nestjs/storage';
-import type { UploadedFile as UploadedFileDto } from '@starter/contracts';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { Request, Response } from 'express';
-import { FILES_ALLOWED_CONTENT_TYPES, FILES_MAX_SIZE } from './constants.js';
-import { FilesService } from './files.service.js';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  createFileSchema,
+  fileQuerySchema,
+  type CreateFileInput,
+  type FileList,
+  type FileQuery,
+  type FileRecord,
+  type FileUrl,
+} from '@starter/contracts';
+import { zBody } from '@shared/zod-validation.pipe.js';
+import { CurrentMembership, type Membership } from '@modules/tenants/membership.js';
+import { TenantGuard } from '@modules/tenants/tenant.guard.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
+import { FILES_MAX_UPLOAD_BYTES } from './constants.js';
+import { FilesService, type MemoryUpload } from './files.service.js';
 
 @ApiTags('files')
-@UseGuards(AuthenticationGuard, AuthorizationGuard)
-@Controller('files')
+@ApiBearerAuth()
+@UseGuards(AuthenticationGuard, TenantGuard, AuthorizationGuard)
+@Can(TenantPolicy, 'signedIn')
+@Controller('tenants/:tenantId/files')
 export class FilesController {
-  constructor(
-    private readonly storage: Storage,
-    private readonly filesService: FilesService,
-  ) {}
-
-  @Public()
-  @Can.Anyone()
-  @Get(':key')
-  @ApiOperation({ summary: 'Read a stored file publicly by its key' })
-  serve(@Param('key') key: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    return serveFile(this.storage.disk(), key, {
-      req,
-      res,
-      disposition: 'inline',
-      cacheControl: 'public, max-age=31536000, immutable',
-    });
-  }
+  constructor(private readonly filesService: FilesService) {}
 
   @Post()
-  @Can(TenantPolicy, 'signedIn')
-  @ApiBearerAuth()
-  @ApiOperation({ summary: 'Upload a file to the configured disk' })
+  @ApiOperation({ summary: 'Upload a tenant file (multipart: file, purpose, visibility) within the storage quota' })
+  @ApiConsumes('multipart/form-data')
   @UseInterceptors(
     FileInterceptor('file', {
-      storage: uploadToDisk({ contentTypes: FILES_ALLOWED_CONTENT_TYPES }),
-      limits: { fileSize: FILES_MAX_SIZE },
+      limits: { fileSize: FILES_MAX_UPLOAD_BYTES, files: 1 },
     }),
   )
-  upload(@UploadedFile() file: StoredUpload | undefined): UploadedFileDto {
-    if (!file) {
-      throw new BadRequestException('file is required');
-    }
-    return {
-      key: file.key,
-      url: this.filesService.publicUrl(file.key),
-      contentType: file.contentType,
-      size: file.size,
-    };
+  upload(
+    @CurrentMembership() membership: Membership,
+    @Body(zBody(createFileSchema)) body: CreateFileInput,
+    @UploadedFile() file: MemoryUpload | undefined,
+  ): Promise<FileRecord> {
+    return this.filesService.upload(membership, body, file);
+  }
+
+  @Get()
+  @ApiOperation({ summary: 'List active files of the tenant (optional purpose, keyset cursor)' })
+  list(
+    @CurrentMembership() membership: Membership,
+    @Query(zBody(fileQuerySchema)) query: FileQuery,
+  ): Promise<FileList> {
+    return this.filesService.list(membership, query);
+  }
+
+  @Get(':id/url')
+  @ApiOperation({ summary: 'Get a download URL: public CDN URL or a 10-minute signed URL for private files' })
+  url(
+    @CurrentMembership() membership: Membership,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<FileUrl> {
+    return this.filesService.getUrl(membership, id);
+  }
+
+  @Delete(':id')
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Soft-delete a file (uploader or admin+) and release its storage quota' })
+  remove(
+    @CurrentMembership() membership: Membership,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    return this.filesService.remove(membership, id);
   }
 }

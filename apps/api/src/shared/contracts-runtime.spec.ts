@@ -16,15 +16,16 @@ describe('@starter/contracts runtime export', () => {
     expect(output.trim()).toBe('true');
   });
 
-  it('exports the tenant auth, admin auth, sample, storage and pagination contracts', () => {
+  it('exports the tenant auth, admin auth, sample, file and pagination contracts', () => {
     const output = execFileSync(
       process.execPath,
       [
         '--input-type=module',
         '-e',
         `import('@starter/contracts').then((m) => {
-          const file = m.uploadedFileSchema.safeParse({ key: 'a.png', url: 'https://api.test/files/a.png', contentType: 'image/png', size: 1 });
-          const missing = m.uploadedFileSchema.safeParse({ key: 'a.png' }).success;
+          const file = m.createFileSchema.safeParse({ purpose: 'clothing' });
+          const missing = m.createFileSchema.safeParse({ purpose: 'Not Valid!' }).success;
+          const badVisibility = m.createFileSchema.safeParse({ purpose: 'clothing', visibility: 'unlisted' }).success;
           const apple = m.appleSignInSchema.safeParse({ identityToken: 'jwt.token.here', displayName: 'Owner' });
           const badApple = m.appleSignInSchema.safeParse({ identityToken: '' }).success;
           const item = m.sampleItemSchema.parse({
@@ -37,7 +38,7 @@ describe('@starter/contracts runtime export', () => {
             updatedAt: new Date().toISOString(),
           });
           const paged = m.paginatedSchema(m.sampleItemSchema).parse({ data: [item], total: 1, page: 1, limit: 20, hasNextPage: false });
-          console.log(JSON.stringify({ file: file.success, missing, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length }));
+          console.log(JSON.stringify({ file: file.success && file.data.visibility === 'private', missing, badVisibility, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length }));
         })`,
       ],
       { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
@@ -45,6 +46,7 @@ describe('@starter/contracts runtime export', () => {
     expect(JSON.parse(output.trim())).toEqual({
       file: true,
       missing: false,
+      badVisibility: false,
       apple: true,
       badApple: false,
       tenantId: '22222222-2222-4222-8222-222222222222',

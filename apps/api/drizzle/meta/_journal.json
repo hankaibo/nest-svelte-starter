@@ -29,6 +29,13 @@
       "when": 1798101547211,
       "tag": "0003_swift_eternals",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1798102338213,
+      "tag": "0004_steady_doorman",
+      "breakpoints": true
     }
   ]
 }

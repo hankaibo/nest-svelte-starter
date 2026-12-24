@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 const PLACEHOLDER_SECRET_PATTERN = /change-me|replace|example|secret/i;
@@ -54,6 +55,9 @@ const envSchema = z.object({
   STORAGE_DRIVER: z.enum(['local', 'oss']).default('local'),
   STORAGE_LOCAL_DIR: z.string().trim().min(1).default('uploads'),
   STORAGE_PUBLIC_BASE_URL: z.string().trim().optional(),
+  STORAGE_SIGNED_URL_BASE_URL: z.string().trim().optional(),
+  FILE_SIGNING_SECRET: z.string().optional(),
+  FILE_SIGNING_SECRET_PREVIOUS: z.string().optional(),
   OSS_REGION: z.string().trim().optional(),
   OSS_BUCKET: z.string().trim().optional(),
   OSS_ACCESS_KEY_ID: z.string().trim().optional(),
@@ -101,6 +105,31 @@ export function validateEnv(env: NodeJS.ProcessEnv = process.env): z.infer<typeo
   if (value.NODE_ENV === 'production' && value.STORAGE_DRIVER === 'local' && !value.STORAGE_PUBLIC_BASE_URL?.trim()) {
     throw new Error('STORAGE_PUBLIC_BASE_URL is required in production when STORAGE_DRIVER=local');
   }
+  for (const name of ['FILE_SIGNING_SECRET', 'FILE_SIGNING_SECRET_PREVIOUS'] as const) {
+    const secret = value[name];
+    if (secret !== undefined && secret !== '' && Buffer.byteLength(secret, 'utf8') < 32) {
+      throw new Error(`${name} must be at least 32 bytes`);
+    }
+  }
+  if (value.STORAGE_DRIVER === 'local' && value.NODE_ENV === 'production') {
+    if (!value.FILE_SIGNING_SECRET?.trim()) {
+      throw new Error('FILE_SIGNING_SECRET is required in production when STORAGE_DRIVER=local');
+    }
+    if (PLACEHOLDER_SECRET_PATTERN.test(value.FILE_SIGNING_SECRET)) {
+      throw new Error('FILE_SIGNING_SECRET still looks like a placeholder; set a real random secret in production');
+    }
+  }
+  if (value.STORAGE_SIGNED_URL_BASE_URL) {
+    let signedBase: URL;
+    try {
+      signedBase = new URL(value.STORAGE_SIGNED_URL_BASE_URL);
+    } catch {
+      throw new Error(`STORAGE_SIGNED_URL_BASE_URL is not a valid URL: ${value.STORAGE_SIGNED_URL_BASE_URL}`);
+    }
+    if ((signedBase.protocol !== 'http:' && signedBase.protocol !== 'https:') || signedBase.search || signedBase.hash) {
+      throw new Error('STORAGE_SIGNED_URL_BASE_URL must be an http(s) URL without query or hash');
+    }
+  }
   if (value.STORAGE_DRIVER === 'oss') {
     const missing = [
       'OSS_REGION',
@@ -147,6 +176,19 @@ export function loadAppConfig() {
   const port = env.API_PORT ?? env.PORT ?? 4100;
   const webPort = env.WEB_PORT ?? 5180;
   const webOrigins = parseOrigins(env.WEB_ORIGINS, `http://localhost:${webPort}`);
+  const publicBaseUrl =
+    env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') ||
+    `http://localhost:${port}/${env.API_PREFIX}/v1/files`;
+  // App-served signed URLs (LocalDisk) need stable HMAC keys; dev/test fall back to a
+  // derivation of AUTH_JWT_SECRET, production requires an explicit FILE_SIGNING_SECRET.
+  const signingKeys = [env.FILE_SIGNING_SECRET, env.FILE_SIGNING_SECRET_PREVIOUS]
+    .map((secret) => secret?.trim())
+    .filter((secret): secret is string => Boolean(secret));
+  if (signingKeys.length === 0) {
+    signingKeys.push(createHash('sha256').update(`${env.AUTH_JWT_SECRET}:file-signing`).digest('hex'));
+  }
+  const signedUrlBaseUrl =
+    env.STORAGE_SIGNED_URL_BASE_URL?.replace(/\/$/, '') || `${publicBaseUrl}/content`;
 
   return {
     nodeEnv: env.NODE_ENV,
@@ -179,9 +221,9 @@ export function loadAppConfig() {
     storage: {
       driver: env.STORAGE_DRIVER,
       localDir: env.STORAGE_LOCAL_DIR,
-      publicBaseUrl:
-        env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') ||
-        `http://localhost:${port}/${env.API_PREFIX}/v1/files`,
+      publicBaseUrl,
+      signedUrlBaseUrl,
+      signingKeys,
       oss: {
         region: env.OSS_REGION ?? null,
         bucket: env.OSS_BUCKET ?? null,

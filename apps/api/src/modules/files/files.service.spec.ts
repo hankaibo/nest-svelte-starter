@@ -2,10 +2,11 @@ import { InMemoryDisk, Storage } from '@nestjs/storage';
 import { describe, expect, it } from 'vitest';
 import { FilesService } from './files.service.js';
 
+// publicUrl/removeKey only touch the storage disk; the remaining dependencies are unused here.
 function serviceWithDisk(): { service: FilesService; disk: InMemoryDisk } {
   const disk = new InMemoryDisk({ publicUrl: 'https://api-xxx.mypandora.cn/api/v1/files' });
   const storage = { disk: () => disk } as unknown as Storage;
-  return { service: new FilesService(storage), disk };
+  return { service: new FilesService(null as never, null as never, null as never, null as never, storage), disk };
 }
 
 describe('FilesService', () => {

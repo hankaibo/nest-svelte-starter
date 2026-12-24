@@ -41,6 +41,11 @@ import type { AppConfig } from '@core/config/app-config.type.js';
             local: new LocalDisk({
               root: resolve(process.cwd(), storage.localDir),
               publicUrl: storage.publicBaseUrl ?? undefined,
+              // LocalDisk cannot presign natively: signedUrl() points at GET /api/v1/files/content.
+              signedUrls: {
+                baseUrl: storage.signedUrlBaseUrl,
+                keys: storage.signingKeys,
+              },
             }),
           },
         };
