@@ -37,13 +37,15 @@ nest-svelte-starter/
 │   │   │   ├── modules/
 │   │   │   │   ├── platform-admin/ # 平台管理员：JWT 签发/验证 + 管理员鉴权守卫
 │   │   │   │   ├── admin-management/ # 管理员：租户/用户列表、详情、启停
+│   │   │   │   ├── entitlements/ # 租户套餐、配额覆写、用量（租户域 + 管理端接口）
 │   │   │   │   ├── tenant-auth/ # Apple identityToken 校验 + 身份 JWT + 刷新令牌
 │   │   │   │   ├── tenants/    # 租户 CRUD、成员与角色、TenantGuard / MinRole / CurrentMembership
+│   │   │   │   ├── entitlements/ # 套餐(plans)、配额覆写、用量查询与 EntitlementService.assertAllowed
 │   │   │   │   ├── audit/      # 审计写入 helper（同事务）+ 审计读取接口
 │   │   │   │   ├── sample/     # 示例资源：/tenants/:tenantId/sample-items + outbox
 │   │   │   │   ├── files/      # 通用文件上传/公开读取
 │   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
-│   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members）
+│   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members / entitlements）
 │   └── web/                      # SvelteKit 前端（默认 5180）
 │       └── src/
 │           ├── routes/
@@ -105,6 +107,11 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | GET | `/api/v1/admin/users` | 租户用户列表（分页 `page/limit/search`，按 displayName 搜索） |
 | GET | `/api/v1/admin/users/:id` | 用户详情（含 Apple identities 与所属租户） |
 | PATCH | `/api/v1/admin/users/:id/status` | 启用/禁用用户（禁用会撤销 refresh token 家族） |
+| GET | `/api/v1/admin/plans` | 全部套餐及其 `limits`（内置 free/pro/max 按固定顺序） |
+| GET | `/api/v1/admin/tenants/:id/entitlements` | 租户有效权益：`{ plan, limits, overrides }`（套餐叠加未过期覆写） |
+| PUT | `/api/v1/admin/tenants/:id/plan` | `{ plan }` 改套餐；未知/停用套餐 422；审计 `tenant.plan_changed`（`actorType: platform_admin`） |
+| PUT | `/api/v1/admin/tenants/:id/quota-overrides` | `{ overrides: [{ key, value, note?, expiresAt? }] }` 整体替换覆写（`[]` 清空）；审计 `tenant.quota_overrides_replaced` |
+| GET | `/api/v1/admin/tenants/:id/usage` | 租户存储与本月 AI 用量 |
 
 **身份（Sign in with Apple，Bearer 租户 JWT，`POST /tenant/auth/apple` 以 `{ identityToken }` 换取 token）**
 
@@ -129,12 +136,31 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | PATCH | `/api/v1/tenants/:tenantId/members/:userId` | admin | `{ role }`；admin 只能管理 admin/member，owner 才能授予/管理 owner；审计 `member.role_changed` |
 | DELETE | `/api/v1/tenants/:tenantId/members/:userId` | admin | 204；审计 `member.removed` |
 | GET | `/api/v1/tenants/:tenantId/audit-events` | admin | `?limit=1..100`（默认 50），倒序，仅 SELECT |
+| GET | `/api/v1/tenants/:tenantId/usage` | member | 当前套餐的限额与本计费月用量 `{ plan, periodEnd, storage, ai }` |
 
 - 非成员 / membership 或 tenant 非 active / 非法 uuid 的 `tenantId` → 404 `Tenant not found`；角色不足 → 403 `Requires the <role> role`。
 - 至少保留 1 个 active owner：last-owner 降级/移除返回 409 `Tenant must keep at least one owner`；并发操作通过 `SELECT ... FOR UPDATE` 锁租户行 + 条件 UPDATE/DELETE 串行化。
 - `audit_events` append-only：只在业务写入成功的同一事务内追加，被拒请求（404/403/409）不写。
 - 成员移除**不**撤销其 refresh token（身份仍有效，只是失去该租户访问）；平台管理员禁用用户时才 `revokeAll`。
 - 成员“加入”入口（邀请码 / 后台加成员）尚未在本阶段实现，为 danna 扩展包预留 `POST /tenants/:tenantId/members`。
+- 审计 `actorType`：`user`（`actor_id` = `users.id`）或 `platform_admin`（`actor_id` = `platform_admins.id`，管理端操作）；`actor_id` 为多态 uuid，不再加外键。
+
+**套餐、配额与用量（P1 权益内核）**
+
+- 三张表分离：`plans`（`code` 主键，`limits` jsonb）→ `tenant_quota_overrides`（`tenant_id` + `key` 唯一，可带 `note`/`expires_at`）→ 用量账本 `tenant_usage`（存储字节）与 `ai_usage_counters`（按 `tenant_id`/`period=YYYY-MM`/`feature`，`feature='*'` 为租户合计）。`tenants.plan` 外键引用 `plans.code`，默认 `free`。
+- 内置套餐（代码定义于 `packages/contracts/src/entitlements.ts` 的 `PLAN_LIMITS`，迁移 `0002` 预先插入默认行，API 启动与 `db:seed` 会 upsert 同步）：
+
+| 套餐 | storageBytes | aiMonthlyTokens | aiMonthlyCalls | storesMax | membersMax |
+| --- | --- | --- | --- | --- | --- |
+| free | 200 MiB | 50,000 | 200 | 1 | 5 |
+| pro | 20 GiB | 2,000,000 | 2,000 | 5 | 30 |
+| max | 200 GiB | 20,000,000 | 20,000 | 不限（`null`） | 不限（`null`） |
+
+- 有效限额 = `plan.limits` 叠加**未过期**的租户覆写（键集合 `storageBytes`/`aiMonthlyTokens`/`aiMonthlyCalls`/`storesMax`/`membersMax`）；`expires_at` 过期的覆写自动失效并回落到套餐默认。
+- `EntitlementService`：`getEntitlements(tenantId)` / `getLimits(tenantId)` / `getUsage(tenantId)` / `assertAllowed(tenantId, need)`。超限抛 `ForbiddenException`，异常过滤器原样透传 `{ statusCode: 403, message, code: 'QUOTA_EXCEEDED', resource }`（`resource` ∈ `storage`/`aiTokens`/`aiCalls`/`stores`/`members`）。
+- `assertAllowed` 的 `need`：`{ kind:'storage', addBytes }`（`addBytes <= 0` 永远放行，降级后仍可删除）、`{ kind:'aiTokens', tokens }`、`{ kind:'aiCalls', calls? }`（默认 1）、`{ kind:'members', additional? }`（默认 1，统计 active membership）、`{ kind:'stores', current, additional? }`（P1 尚无 `stores` 表，调用方传当前数量；Part B 接入）。
+- 降级/覆写降低限额**不删数据、不改账本**：旧数据可读，只阻止新增；`GET /tenants/:tenantId/usage` 在超限时仍返回真实 `usedBytes`/`tokens`（可大于 `limit`）。
+- 用量账本写入方留给 P2（文件写 `tenant_usage`）与 P3（AI 写 `ai_usage_counters`，`period` 为 UTC 自然月 `YYYY-MM`，`periodEnd` 为下月 1 日 00:00 UTC）；P1 未写入时 `GET usage` 返回 0。
 
 **示例资源（租户域，路径带租户）**
 
@@ -151,7 +177,7 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 | GET | `/api/v1/files/:key` | 公开读取（`Cross-Origin-Resource-Policy: cross-origin`） |
 | POST/DELETE | `/api/v1/users/me/avatar` | 头像上传（2 MiB）/ 移除（`users.avatar_key` 仅存 key） |
 
-未实现的管理台能力（AI、用量、订阅、审计、文件概览）不提供假数据，只在 Web 中以占位卡片标注将需要的接口。
+管理台已在租户「详情」中展示并编辑套餐、用量与配额覆写；仍未实现的能力（AI 配置、管理员审计日志、文件存储概览）不提供假数据，只在 Web 中以占位卡片标注将需要的接口。
 
 ## 已实现的功能要点
 
@@ -159,9 +185,10 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 - 多租户多成员：一个用户可加入多个租户，每个租户内角色为 `owner > admin > member`；token 仅身份、无租户 claim；`TenantGuard` 每请求校验成员关系。
 - 租户数据隔离：路径必须带 `/tenants/:tenantId`，`TenantGuard` 校验 active membership + active tenant；repository 层再按 `tenant_id` 过滤；跨租户 404。
 - 审计与最后 owner 保护：`audit_events` 与业务变更同事务；并发降级/移除 owner 不会出现 0 个 owner。
+- 权益与配额：套餐 + 配额覆写 + 用量账本三张表；`EntitlementService.assertAllowed` 统一抛 `403 QUOTA_EXCEEDED`；降级不删数据、可读可删不可新增。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
-- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情 → 启停（tenant/user status patch）→ 平台健康卡片；管理能力通过 Bearer token 传递，不依赖 cookie。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members，含 10 租户并发 owner 降级/对抗用例）。
+- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 租户列表/用户列表/详情（成员 + 用量 + 改套餐 + 配额覆写）→ 启停（tenant/user status patch）→ 平台健康卡片；管理能力通过 Bearer token 传递，不依赖 cookie。
+- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements，含 10 租户并发 owner 降级/对抗用例、降级与配额覆写用例）。
 
 ## 常用脚本（根目录）
 
@@ -193,7 +220,7 @@ createdb nest_svelte_starter_test
 TEST_DATABASE_URL=postgres://<user>@localhost:5432/nest_svelte_starter_test pnpm --filter api test:e2e
 ```
 
-- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖；`members` 直接签发 token 以绕过 SIWA 的 10 次/分钟限流）。
+- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members,entitlements}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 覆盖；`members` 直接签发 token 以绕过 SIWA 的 10 次/分钟限流）。
 - Web 单元测试位于 `apps/web/src/**/*.spec.ts`。
 
 ## 生产部署（推荐：Cloudflare + 单台 ECS）

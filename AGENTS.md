@@ -29,11 +29,12 @@
     - 角色规则：admin 管 admin/member；owner 仅 owner 可授/改/移除；升 owner 仅 owner 可做；至少保留 1 个 active owner（否则 409 `Tenant must keep at least one owner`）。
     - 最后 owner 保护：事务内 `SELECT ... FROM tenants WHERE id = ? FOR UPDATE` 锁租户行 → 独立语句重读操作者 active membership → 条件 UPDATE/DELETE 带 `leavesAnOwner()`（`alias(memberships,'other_owners')` exists 子查询）→ 无行时 `refuse()` 读锁下状态给 404/403/409 → 有行才写审计。
     - 成员移除/停用不 `revokeAll`（`TenantGuard` 每请求即查即生效）；`revokeAll` 只用于平台管理员禁用用户或禁用租户。
-    - `audit_events` append-only、与业务写入同事务（`audit(tx, entry)`），被拒请求不写；核心动作：`tenant.created`、`tenant.renamed`、`member.role_changed`、`member.removed`；`GET /tenants/:tenantId/audit-events` 需 admin+（`?limit=1..100` 默认 50 倒序）。
+    - `audit_events` append-only、与业务写入同事务（`audit(tx, entry)`），被拒请求不写；核心动作：`tenant.created`、`tenant.renamed`、`member.role_changed`、`member.removed`、`tenant.plan_changed`、`tenant.quota_overrides_replaced`；`GET /tenants/:tenantId/audit-events` 需 admin+（`?limit=1..100` 默认 50 倒序）。`actor_type` 为 `user`（`actor_id` = `users.id`）或 `platform_admin`（`actor_id` = `platform_admins.id`）；`actor_id` 为多态 uuid 无外键。
     - `tenants.slug` 仅展示/唯一（`slugify(name)-<6 hex>`），不参与解析。
   - **平台管理员域**（开发者后台 Web 使用）：独立 `ADMIN_JWT_SECRET` + `AdminAuthGuard` + `platform_admins`；后端通过 Bearer token 鉴权（Web 存 token 于 `sessionStorage` 并在 `Authorization: Bearer` 头携带）。
 - Web 是**仅开发者使用的后台管理台**（无端用户页面）；端用户能力（avatar、示例资源等）保留在 API 中供 iOS 客户端使用，Web 不提供对应 UI。
-- 契约在 `packages/contracts/src/*`（Zod）；API 用 `zBody(schema)` 校验，错误保持 `422 + { statusCode, message: 'Validation failed', errors: Record<string,string> }`；成功响应为直接数据（`{ data, total, ... }` 形态）。
+- 契约在 `packages/contracts/src/*`（Zod）；API 用 `zBody(schema)` 校验，错误保持 `422 + { statusCode, message: 'Validation failed', errors: Record<string,string> }`（域内校验如未知套餐也手动抛同样形态的 422）；成功响应为直接数据（`{ data, total, ... }` 形态）。`HttpExceptionFilter` 额外透传顶层字符串字段 `code`/`resource`（配额超限 `403 { code: 'QUOTA_EXCEEDED', resource }`），其余自定义字段不会出现在响应里。
+- **权益与配额（`modules/entitlements`，P1）**：`plans`（`code` 主键 + `limits` jsonb）为套餐定义，内置 `free/pro/max` 由 `packages/contracts/src/entitlements.ts` 的 `PLAN_LIMITS` 定义；迁移 `0002` 先插默认行再加 `tenants.plan` 外键，`EntitlementService.onModuleInit` 与 `seed.ts` 用 upsert 同步内置套餐（不要 TRUNCATE `plans`）。`tenant_quota_overrides` 唯一键 `(tenant_id, key)`，`expires_at` 过期即失效；`tenant_usage`（PK tenant_id，`storage_bytes`）与 `ai_usage_counters`（PK `tenant_id, period, feature`，`feature='*'` 为租户合计，`period=YYYY-MM` UTC）是 P2/P3 的用量账本，P1 只读。`EntitlementService`：`getEntitlements/getLimits/getUsage/assertAllowed`；有效限额 = 套餐 limits + 未过期覆写；`assertAllowed` 超限抛 `403 { code:'QUOTA_EXCEEDED', resource }`，`storage` 的 `addBytes <= 0` 永远放行（降级后仍可删），`stores` 由调用方传 `current`（P1 无 stores 表），`members` 统计 active membership，`aiTokens` 需要 `tokens`，`aiCalls` 默认 1。降级/降覆写不得删除或截断既有数据/账本，只阻止新增。租户接口 `GET /tenants/:tenantId/usage`（member，用在 `TenantsModule` 同样的 guard 顺序）；管理端 `GET/PUT /admin/tenants/:id/{entitlements,plan,quota-overrides,usage}` + `GET /admin/plans`，改套餐/覆写在事务里 `lockTenant` 并写 `platform_admin` 审计（相同套餐为幂等 no-op 不写审计）。
 
 ## 后端（apps/api）约定
 
@@ -68,7 +69,7 @@
   - 环境变量/配置在 `src/core/config/app.config.ts` 做 Zod fail-fast；生产环境拒绝占位 `AUTH_JWT_SECRET`/`ADMIN_JWT_SECRET`，`STORAGE_DRIVER=oss` 时要求 OSS 必填项。
 - **存储**：使用官方 `@nestjs/storage`（`StorageModule` 封装）。`STORAGE_DRIVER=local` 用 `LocalDisk`（`STORAGE_LOCAL_DIR`）；`STORAGE_DRIVER=oss` 用 `S3Disk` 对接阿里云 OSS（S3 兼容 endpoint/AK/SK），`OSS_CDN_BASE_URL` 可作为 public URL/CDN 基址。文件约束：通用上传 `POST /api/v1/files` 5 MiB，头像 `POST /api/v1/users/me/avatar` 2 MiB，字节签名白名单（PNG/JPEG/WebP），key 为 UUID，不接受 SVG；公开读取 `GET /api/v1/files/:key` 返回 `Cross-Origin-Resource-Policy: cross-origin`。
 - **HTTP/运维**：全局前缀 `/api`（URI version v1）；Swagger `/docs`（非 prod/test）；`GET /api/v1/health` DB down 返回 503；`bootstrap.ts` 启用 helmet/CORS/CSRF（trustedOrigins=WEB_ORIGINS）并按 `TRUST_PROXY` 设置 Express trust proxy。
-- **e2e**：`test/*.e2e-spec.ts`（admin / tenant-auth / files / sample / members）启动前用 Drizzle migrate；tenant 域 e2e 用 `app.overrideProvider(AppleIdTokenVerifier)` stub；每个 spec 内联的 `TABLES` 数组须包含 `public.audit_events`。`members.e2e-spec.ts` 直接插 user 并用 `app.get(TokenService).issue()` 签发 token（SIWA 路由 `@Throttle` 为 10 次/分钟，单 IP 不够用），并含 10 租户并发降级/对抗用例。
+- **e2e**：`test/*.e2e-spec.ts`（admin / tenant-auth / files / sample / members / entitlements）启动前用 Drizzle migrate；tenant 域 e2e 用 `app.overrideProvider(AppleIdTokenVerifier)` stub；每个 spec 内联的 `TABLES` 数组须包含 `public.audit_events`（不要包含 `public.plans`，TRUNCATE `tenants ... CASCADE` 会一并清掉权益子表）。`entitlements.e2e-spec.ts` 直接 `app.get(EntitlementService).assertAllowed(...)` 验证配额并将 `tenant_usage`/`ai_usage_counters` 写入断言用量（`QUOTA_EXCEEDED` HTTP 信封由 `http-exception.filter.spec.ts` 覆盖）。`members.e2e-spec.ts` 直接插 user 并用 `app.get(TokenService).issue()` 签发 token（SIWA 路由 `@Throttle` 为 10 次/分钟，单 IP 不够用），并含 10 租户并发降级/对抗用例。
 - **test:tenant-auth / test:members 的租户路由**：`/tenants/:tenantId/...` 需要在登录后 `POST /tenants`；新增租户域 e2e 先建租户再访问（或直接 SQL 插 membership）。
 
 ## 前端（apps/web）约定
@@ -78,7 +79,7 @@
   - 环境变量用 `src/env.ts` + `defineEnvVars()`（`@sveltejs/kit/env`），服务端通过 `$app/env/private` 读取。
   - 导航必须用 `resolve()`（`$app/paths`）并传入带路由组的类型化路由 ID（如 `resolve('/(admin-auth)/login')`、`resolve('/(admin)/dashboard')`）；运行时拼接 query 等确需偏离的地方加定向注释说明。
   - SvelteKit 配置在 `vite.config.js` 的 `sveltekit({ adapter, ... })`，不要新增 `svelte.config.js`（SvelteKit 3 会报错）。
-- 路由：仅 `/(admin-auth)/login`（平台管理员邮箱密码登录）与 `/(admin)/dashboard`（管理台）；`/` 重定向到 `/(admin)/dashboard`。
+- 路由：仅 `/(admin-auth)/login`（平台管理员邮箱密码登录）与 `/(admin)/dashboard`（管理台）；`/` 重定向到 `/(admin)/dashboard`。租户「详情」内展示成员、用量、改套餐与配额覆写表单（`admin-tenants-panel.svelte`；格式化/校验 helper 在 `src/lib/entitlements.ts`，有单测）。
 - `#lib` 别名：`#lib/* -> ./src/lib/*`。TS 导入带 `.js`/`.svelte` 扩展名（目录组件用 `/index.js`）。
 - API 调用：浏览器端统一走 `src/lib/api/client.ts`（无 credentials，`Authorization: Bearer` 携带平台管理员 token，存于 `sessionStorage` 的 `admin_access_token`）；类型优先从 `#lib/api/types.js`（re-export `@starter/contracts`）。
 - UI：`src/lib/components/ui/**` 为 shadcn-svelte nova 风格组件；保持显式 `Props` 类型（避免 `no-unsafe-*`）。
