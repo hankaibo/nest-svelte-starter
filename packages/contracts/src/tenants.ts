@@ -45,10 +45,15 @@ export const changeMemberRoleSchema = z.object({
   role: z.enum(TENANT_ROLE_VALUES)
 });
 
+export const AUDIT_ACTOR_TYPES = ['user', 'platform_admin'] as const;
+
+export type AuditActorType = (typeof AUDIT_ACTOR_TYPES)[number];
+
 export const auditEventSchema = z.object({
   id: uuidSchema,
   tenantId: uuidSchema,
   actorId: uuidSchema.nullable(),
+  actorType: z.enum(AUDIT_ACTOR_TYPES),
   action: z.string(),
   data: z.record(z.string(), z.unknown()),
   createdAt: z.string().datetime()

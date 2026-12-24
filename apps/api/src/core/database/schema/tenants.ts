@@ -1,4 +1,5 @@
 import { index, pgTable, timestamp, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core';
+import { plans } from './plans.js';
 import { users } from './users.js';
 
 export const tenants = pgTable('tenants', {
@@ -6,7 +7,10 @@ export const tenants = pgTable('tenants', {
   name: varchar('name', { length: 120 }).notNull(),
   slug: varchar('slug', { length: 80 }).notNull().unique(),
   status: varchar('status', { length: 20 }).notNull().default('active'),
-  plan: varchar('plan', { length: 40 }).notNull().default('free'),
+  plan: varchar('plan', { length: 40 })
+    .notNull()
+    .default('free')
+    .references(() => plans.code),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });

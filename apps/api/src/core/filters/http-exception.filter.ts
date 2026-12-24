@@ -13,6 +13,10 @@ interface ErrorBody {
   statusCode: number;
   message: string;
   errors?: Record<string, unknown>;
+  /** Machine-readable error code, e.g. `QUOTA_EXCEEDED`. */
+  code?: string;
+  /** Resource that hit a quota, e.g. `storage`. */
+  resource?: string;
   path: string;
   timestamp: string;
   requestId?: string;
@@ -36,6 +40,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
     let status = isHttp ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
     let message = 'Internal server error';
     let errors: Record<string, unknown> | undefined;
+    let code: string | undefined;
+    let resource: string | undefined;
 
     if (exception instanceof ThrottlerException) {
       status = HttpStatus.TOO_MANY_REQUESTS;
@@ -54,6 +60,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
         if (record.errors && typeof record.errors === 'object') {
           errors = record.errors as Record<string, unknown>;
         }
+        if (typeof record.code === 'string') code = record.code;
+        if (typeof record.resource === 'string') resource = record.resource;
       }
     }
 
@@ -63,6 +71,8 @@ export class HttpExceptionFilter implements ExceptionFilter {
       statusCode: status,
       message: isProd && !isHttp ? 'Internal server error' : message,
       ...(errors ? { errors } : {}),
+      ...(code ? { code } : {}),
+      ...(resource ? { resource } : {}),
       path: request.url,
       timestamp: new Date().toISOString(),
       ...(request.id ? { requestId: String(request.id) } : {}),

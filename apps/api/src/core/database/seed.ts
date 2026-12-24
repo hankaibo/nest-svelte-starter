@@ -1,9 +1,10 @@
 import { resolve } from 'node:path';
 import { config as loadEnv } from 'dotenv';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { PasswordHasher } from '@nestjs/authentication';
+import { DEFAULT_PLANS } from '@starter/contracts';
 import * as schema from './schema/index.js';
 
 loadEnv({
@@ -46,6 +47,21 @@ async function main() {
     } else {
       console.log(`[seed] platform admin exists ${SEED_ADMIN_EMAIL}`);
     }
+
+    // Built-in plans are code-defined; syncing on seed/startup keeps limits in step with PLAN_LIMITS.
+    await db
+      .insert(schema.plans)
+      .values(DEFAULT_PLANS.map((plan) => ({ code: plan.code, name: plan.name, limits: plan.limits })))
+      .onConflictDoUpdate({
+        target: schema.plans.code,
+        set: {
+          name: sql.raw('excluded.name'),
+          limits: sql.raw('excluded.limits'),
+          active: true,
+          updatedAt: new Date(),
+        },
+      });
+    console.log(`[seed] plans ready (${DEFAULT_PLANS.map((plan) => plan.code).join(', ')})`);
 
     let tenant = await db.query.tenants.findFirst({
       where: eq(schema.tenants.slug, SEED_TENANT_SLUG),

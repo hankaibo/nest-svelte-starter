@@ -15,6 +15,20 @@
       "when": 1798100204008,
       "tag": "0001_last_blonde_phantom",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798101476942,
+      "tag": "0002_watery_aqueduct",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798101547211,
+      "tag": "0003_swift_eternals",
+      "breakpoints": true
     }
   ]
 }

@@ -10,11 +10,15 @@ describe('iOS SaaS scaffold schema', () => {
       .map((value) => getTableName(value as never))
       .sort();
     expect(tables).toEqual([
+      'ai_usage_counters',
       'audit_events',
       'memberships',
+      'plans',
       'platform_admins',
       'refresh_tokens',
       'sample_items',
+      'tenant_quota_overrides',
+      'tenant_usage',
       'tenants',
       'user_identities',
       'users',
@@ -56,10 +60,47 @@ describe('iOS SaaS scaffold schema', () => {
       'id',
       'tenantId',
       'actorId',
+      'actorType',
       'action',
       'data',
       'createdAt',
     ]);
+  });
+
+  it('models plans, quota overrides and usage ledgers', () => {
+    expect(Object.keys(getTableColumns(schema.plans))).toEqual([
+      'code',
+      'name',
+      'limits',
+      'active',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.tenantQuotaOverrides))).toEqual([
+      'id',
+      'tenantId',
+      'key',
+      'value',
+      'note',
+      'expiresAt',
+      'createdAt',
+      'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.tenantUsage))).toEqual(['tenantId', 'storageBytes', 'updatedAt']);
+    expect(Object.keys(getTableColumns(schema.aiUsageCounters))).toEqual([
+      'tenantId',
+      'period',
+      'feature',
+      'calls',
+      'inputTokens',
+      'outputTokens',
+      'totalTokens',
+      'updatedAt',
+    ]);
+    const tenantPlan = getTableConfig(schema.tenants).foreignKeys.find(
+      (fk) => fk.getName() === 'tenants_plan_plans_code_fk',
+    );
+    expect(tenantPlan).toBeDefined();
   });
 
   it('allows a user to belong to several tenants and unique Apple subjects', () => {

@@ -5,3 +5,4 @@ export * from './tenant-auth.js';
 export * from './tenants.js';
 export * from './sample.js';
 export * from './storage.js';
+export * from './entitlements.js';
