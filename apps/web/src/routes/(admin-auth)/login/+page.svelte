@@ -29,8 +29,10 @@
 		} catch (error) {
 			if (error instanceof ApiError) {
 				fieldErrors = error.errors ?? {};
+				formError = error.status === 401 ? '邮箱或密码错误' : errorMessage(error);
+			} else {
+				formError = errorMessage(error);
 			}
-			formError = errorMessage(error);
 		} finally {
 			submitting = false;
 		}

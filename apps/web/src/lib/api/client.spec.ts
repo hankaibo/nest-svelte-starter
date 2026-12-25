@@ -195,6 +195,21 @@ describe('parseApiResponse()', () => {
 		expect((error as ApiError).message).toBe('第一行，第二行');
 	});
 
+	it('replaces 5xx upstream payloads with a generic message', async () => {
+		const response = new Response(
+			JSON.stringify({
+				statusCode: 500,
+				message: 'Failed query: select "password_hash" from "platform_admins"'
+			}),
+			{ status: 500 }
+		);
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(500);
+		expect((error as ApiError).message).toBe('服务暂时不可用，请稍后重试');
+		expect(errorMessage(error)).toBe('服务暂时不可用，请稍后重试');
+	});
+
 	it('falls back to a generic message for non-JSON error responses', async () => {
 		const response = new Response('<html>Bad Gateway</html>', {
 			status: 502,
@@ -203,6 +218,6 @@ describe('parseApiResponse()', () => {
 		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
 		expect(error).toBeInstanceOf(ApiError);
 		expect((error as ApiError).status).toBe(502);
-		expect((error as ApiError).message).toBe('请求失败（502）');
+		expect((error as ApiError).message).toBe('服务暂时不可用，请稍后重试');
 	});
 });

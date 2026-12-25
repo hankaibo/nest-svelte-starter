@@ -55,14 +55,18 @@ describe('HttpExceptionFilter', () => {
     expect(body).not.toHaveProperty('resource');
   });
 
-  it('uses a generic message for unknown errors in production', () => {
+  it('hides unknown error details in every environment', () => {
     const previous = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'production';
+    process.env.NODE_ENV = 'development';
     try {
-      const { status, body } = runFilter(new Error('secret db detail'));
+      const { status, body } = runFilter(
+        new Error('Failed query: select "password_hash" from "platform_admins"'),
+      );
       expect(status).toHaveBeenCalledWith(500);
       expect(body).toMatchObject({ statusCode: 500, message: 'Internal server error' });
       expect(body).not.toHaveProperty('stack');
+      expect(JSON.stringify(body)).not.toContain('Failed query');
+      expect(JSON.stringify(body)).not.toContain('password_hash');
     } finally {
       process.env.NODE_ENV = previous;
     }

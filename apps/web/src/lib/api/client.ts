@@ -2,6 +2,7 @@ import { PUBLIC_API_BASE } from '$app/env/public';
 import { clearAdminToken, getAdminToken } from './admin-token.js';
 
 export const API_BASE = PUBLIC_API_BASE;
+export const API_SERVER_ERROR_MESSAGE = '服务暂时不可用，请稍后重试';
 
 export class ApiError extends Error {
 	readonly status: number;
@@ -18,11 +19,14 @@ export class ApiError extends Error {
 /** Flattens the API's error envelope into one human-readable sentence. */
 export function errorMessage(error: unknown): string {
 	if (error instanceof ApiError) {
-		if (error.errors && Object.keys(error.errors).length > 0) {
-			return Object.values(error.errors).join('；');
-		}
 		if (error.status === 0) {
 			return '无法连接到 API 服务，请确认后端已启动';
+		}
+		if (error.status >= 500) {
+			return API_SERVER_ERROR_MESSAGE;
+		}
+		if (error.errors && Object.keys(error.errors).length > 0) {
+			return Object.values(error.errors).join('；');
 		}
 		return error.message;
 	}
@@ -47,6 +51,9 @@ export async function parseApiResponse<T>(response: Response): Promise<T> {
 	const payload: unknown = await response.json().catch(() => null);
 
 	if (!response.ok) {
+		if (response.status >= 500) {
+			throw new ApiError(API_SERVER_ERROR_MESSAGE, response.status);
+		}
 		const record = (payload ?? {}) as {
 			message?: string | string[];
 			errors?: Record<string, string>;
