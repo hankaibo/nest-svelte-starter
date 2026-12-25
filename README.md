@@ -25,7 +25,7 @@
 ```
 nest-svelte-starter/
 ├── apps/
-│   ├── api/                      # NestJS 后端（默认 4100）
+│   ├── api/                      # NestJS 后端（默认 3000）
 │   │   ├── src/
 │   │   │   ├── main.ts / bootstrap.ts
 │   │   │   ├── app.module.ts
@@ -48,7 +48,7 @@ nest-svelte-starter/
 │   │   │   │   ├── files/      # 租户文件上传/签名 URL/配额/头像
 │   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
 │   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members / entitlements）
-│   └── web/                      # SvelteKit 前端（默认 5180）
+│   └── web/                      # SvelteKit 前端（默认 5173）
 │       └── src/
 │           ├── routes/
 │           │   ├── (admin-auth)/login   # 平台管理员邮箱密码登录
@@ -65,7 +65,7 @@ nest-svelte-starter/
 
 ## 快速开始
 
-前置要求：**Node.js ≥ 24**（开发使用 26）、**pnpm ≥ 10**（开发使用 12）、可访问的 PostgreSQL。
+前置要求：**Node.js ≥ 24**（开发使用 26）、**pnpm ≥ 12.30.1**、可访问的 PostgreSQL。
 
 ```bash
 pnpm install
@@ -73,25 +73,28 @@ cp .env.example .env
 
 # 编辑 .env：至少填好 DATABASE_URL、AUTH_JWT_SECRET、ADMIN_JWT_SECRET、APPLE_CLIENT_IDS
 # 生成密钥：openssl rand -base64 32
+# 运行 pnpm db:seed 前必须显式设置 SEED_ADMIN_PASSWORD（≥12 位，含大小写/数字/符号；seed 不打印密码）
 # 生产环境必须设置 WEB_ORIGINS、（local 存储时）STORAGE_PUBLIC_BASE_URL、FILE_SIGNING_SECRET（≥32 字节）
 # 生产环境还必须设置 AI_KEY_ENCRYPTION_SECRET（openssl rand -base64 32，32 字节，用于加密 AI 供应商 API Key）
+# 密钥轮换注意：dev/test 未单独配置 FILE_SIGNING_SECRET / AI_KEY_ENCRYPTION_SECRET 时会从 AUTH_JWT_SECRET 派生，
+# 轮换 AUTH_JWT_SECRET 会同时废掉已有签名 URL 与已加密的 AI 供应商 Key；生产请为两者配置独立密钥。
 
 pnpm db:migrate
-pnpm db:seed    # 可选：创建本地开发种子数据（幂等）
+pnpm db:seed    # 可选：创建本地开发种子数据（幂等；需要强 SEED_ADMIN_PASSWORD）
 pnpm db:reset   # 可选：清空本地业务/outbox 数据并补齐迁移（保留迁移记录）
-pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
+pnpm dev        # 同时启动 API（:3000）和 Web（:5173）
 ```
 
-打开 <http://localhost:5180> → 管理台。开发环境默认创建平台管理员账号（`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`，默认 `admin@example.com` / `password123`）；首次 Sign in with Apple 只创建用户身份，租户由 `POST /tenants` 显式创建（seed 会预置一个 demo 租户、demo Apple subject 及 owner membership，仅用于本地测试）。
+打开 <http://localhost:5173> → 管理台。开发环境 seed 使用 `SEED_ADMIN_EMAIL`（默认 `admin@example.com`）与显式设置的 `SEED_ADMIN_PASSWORD` 创建平台管理员，**不提供默认密码、不在日志打印密码**；已有管理员不会被 seed 重置密码。首次 Sign in with Apple 只创建用户身份，租户由 `POST /tenants` 显式创建（seed 会预置一个 demo 租户、demo Apple subject 及 owner membership，仅用于本地测试）。
 
 ### 端口与入口
 
 | 地址 | 说明 |
 | --- | --- |
-| <http://localhost:5180> | SvelteKit 前端（开发态 Vite 代理 `/api` 到 4100） |
-| <http://localhost:4100/api/v1> | REST API 基址 |
-| <http://localhost:4100/docs> | Swagger（非 production / test 环境启用） |
-| <http://localhost:4100/api/v1/health> | 健康检查（DB 不可用时返回 503） |
+| <http://localhost:5173> | SvelteKit 前端（开发态 Vite 代理 `/api` 到 3000） |
+| <http://localhost:3000/api/v1> | REST API 基址 |
+| <http://localhost:3000/docs> | Swagger（非 production / test 环境启用） |
+| <http://localhost:3000/api/v1/health> | 健康检查（DB 不可用时返回 503） |
 
 ## 端点一览
 
@@ -101,8 +104,13 @@ pnpm dev        # 同时启动 API（:4100）和 Web（:5180）
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| POST | `/api/v1/admin/auth/sign-in` | 邮箱 + 密码登录（seed 账号） |
+| POST | `/api/v1/admin/auth/sign-in` | 邮箱 + 密码登录；连续失败 5 次锁定账号 15 分钟（锁定期返回 429 `{ code: 'ADMIN_ACCOUNT_LOCKED' }`） |
 | GET | `/api/v1/admin/auth/me` | 当前管理员 |
+| POST | `/api/v1/admin/auth/change-password` | 修改当前管理员密码并返回新 token；旧 token 立即失效（`{ currentPassword, newPassword }`，新密码需 ≥12 位且含大小写/数字/符号） |
+| GET | `/api/v1/admin/admins` | 平台管理员列表（需管理员 token） |
+| POST | `/api/v1/admin/admins` | 创建管理员（`email`、强 `password`、可选 `displayName`） |
+| PATCH | `/api/v1/admin/admins/:id/status` | 启用/禁用管理员（`{ disabled }`）；不能禁用自己或最后一个 active 管理员；禁用/改密会递增 `tokenVersion`，已签发 JWT 立即失效 |
+| POST | `/api/v1/admin/admins/:id/reset-password` | 重置其他管理员密码（强密码），同时撤销其已签发 JWT |
 | GET | `/api/v1/admin/health` | 平台健康（复用 HealthService） |
 | GET | `/api/v1/admin/tenants` | 租户列表（分页 `page/limit/search`） |
 | GET | `/api/v1/admin/tenants/:id` | 租户详情（含成员） |
@@ -216,7 +224,7 @@ iOS 端接入步骤（StoreKit 2）：
 - `files` 表存元数据（`purpose`、`visibility = private|public`、`status = active|deleted`、`sizeBytes`、`contentType`、`sha256`、`uploadedBy`），对象 key 为 `tenants/<tenantId>/<visibility>/<uuid>.<ext>`；私有对象不放公开地址。
 - 两种上传方式（都按字节签名识别 JPEG/PNG/WebP/HEIC，拒绝 SVG/GIF/PDF/AVIF 与伪造 `Content-Type`）：
   - **API 中转（multipart）**：`POST /tenants/:tenantId/files`，单文件上限 10 MiB（内存缓冲）；配额预检（超限 → **413** `{ statusCode: 413, code: 'QUOTA_EXCEEDED', resource: 'storage' }`）→ 写对象 → 事务内 `SELECT ... FOR UPDATE` 锁租户行复查 `tenant_usage + pending 上传预留`、插 `files`、累加用量；复查失败或事务失败会删除刚写入的对象。
-  - **URL 预上传（直传，推荐 iOS 使用）**：先 `POST /tenants/:tenantId/files/upload-intents` 预留配额并拿到带签名的 `PUT` 地址（LocalDisk 指向 `PUT /api/v1/files/content?...`，OSS 走 S3 原生 presign；TLS 直连，不经过 API 中转）；客户端按返回的 `headers` 原样携带 `Content-Type` 与精确 `Content-Length` 上传对象；再 `POST /tenants/:tenantId/files/upload-intents/:intentId/complete`。确认时校验对象存在、大小精确等于声明值、首字节签名与声明类型一致，再在事务内锁租户复查配额、插 `files`、累加用量并标记 intent `completed`。直传文件 `sha256` 为 `null`；单个 intent 有效期 10 分钟、最大 50 MiB；确认接口幂等（重复调用返回同一文件）。过期未完成的 intent 由 `FilesMaintenanceService` 每 10 分钟标记 `expired` 并经 outbox `file.upload_expired`（consumer `files-upload-cleanup`）删除已落地对象，同时释放配额预留。
+  - **URL 预上传（直传，推荐 iOS 使用）**：先 `POST /tenants/:tenantId/files/upload-intents` 预留配额并拿到带签名的 `PUT` 地址（LocalDisk 指向 `PUT /api/v1/files/content?...`，OSS 走 S3 原生 presign；TLS 直连，不经过 API 中转）；客户端按返回的 `headers` 原样携带 `Content-Type` 与精确 `Content-Length` 上传对象；再 `POST /tenants/:tenantId/files/upload-intents/:intentId/complete`。确认时校验对象存在、大小精确等于声明值、首字节签名与声明类型一致，流式计算对象 SHA-256，再在事务内锁租户复查配额、插 `files`（含 `sha256`）、累加用量并标记 intent `completed`。单个 intent 有效期 10 分钟、最大 50 MiB；确认接口幂等（重复调用返回同一文件）。过期未完成的 intent 由 `FilesMaintenanceService` 每 10 分钟标记 `expired` 并经 outbox `file.upload_expired`（consumer `files-upload-cleanup`）删除已落地对象，同时释放配额预留。
 - 角色：member 只能上传/读取私有文件，且只能删除自己上传的文件；上传 `public` 文件与删除他人文件需 admin+。删除是软删 + 同事务扣减用量 + outbox `file.deleted`（consumer `files-object-cleanup` 异步删除存储对象）。
 - 读取：私有文件由 `GET /tenants/:tenantId/files/:id/url` 返回 10 分钟有效的签名 URL（LocalDisk 指向匿名路由 `GET /api/v1/files/content?key=…&expires=…&signature=…`；OSS 走原生 presign）；公开文件返回永久 URL `/api/v1/files/tenants/:tenantId/public/<file>`，该路由回查 DB 只放行 active + public，软删后立即 404。
 - LocalDisk 签名配置：`FILE_SIGNING_SECRET`（≥32 字节，local 生产必填；`FILE_SIGNING_SECRET_PREVIOUS` 轮换期间只验不签），`STORAGE_SIGNED_URL_BASE_URL` 默认 `${STORAGE_PUBLIC_BASE_URL}/content`；开发/测试未配密钥时由 `AUTH_JWT_SECRET` 派生。
@@ -232,17 +240,17 @@ iOS 端接入步骤（StoreKit 2）：
 | DELETE | `/api/v1/tenants/:tenantId/files/:id` | 软删（上传者或 admin+），204 并释放配额 |
 | GET / PUT | `/api/v1/files/content` | 匿名校验本地签名 URL（GET 下载 / PUT 直传；无效/过期/方法或头不符 → 403；仅 LocalDisk） |
 | GET | `/api/v1/files/tenants/:tenantId/public/:filename` | 匿名读取 active 公开文件（`Cross-Origin-Resource-Policy: cross-origin`） |
-| GET | `/api/v1/files/:key` | 兼容旧头像的平铺 key（UUID.ext）公开读取 |
+| GET | `/api/v1/files/:key` | 兼容旧头像的平铺 key（UUID.ext）公开读取；仅当 `users.avatar_key` 仍指向该 key 且用户未禁用时返回，否则 404 |
 | POST/DELETE | `/api/v1/users/me/avatar` | 头像上传（2 MiB）/ 移除（独立端点，继续使用旧平铺 key；`users.avatar_key` 仅存 key） |
 
 **AI 网关与用量计量（P3 AI 能力，基于官方 `@nestjs/ai` + `ai` SDK）**
 
 - 业务代码（API 内其他模块）通过 `AiGatewayService` 调用，不直接使用供应商 SDK：
   - `run({ tenantId, userId?, feature, prompt? | messages?, instructions?, schema?, maxOutputTokens?, requestId? })`；带 `schema` 时返回 `{ object, usage, ... }`（`ai.generateObject`），否则返回 `{ text, usage, ... }`（`ai.generateText`）。`feature` 是操作方在管理端配置的功能路由 `code`（如 danna 的 `receipt_parse`、myhospital 的 `medical_episode_group`）。
-  - 每次调用顺序：查 `ai_features` + `ai_providers` 是否启用 → 取套餐 + 未过期覆写限额 → 查当月 `feature='*'` 计数判定 `aiMonthlyTokens`（`used >= limit`）与 `aiMonthlyCalls`（`used + 1 > limit`）→ 调官方 `AiService` → 记账。
-- 配额语义：超限抛 `403 { statusCode: 403, message: 'Quota exceeded for aiTokens|aiCalls', code: 'QUOTA_EXCEEDED', resource: 'aiTokens'|'aiCalls' }`，此时**不调用供应商**；事件表记一条 `status = quota_denied`，计数器不变（被拒请求不扣配额）。每成功/失败一次 provider 调用（`ok`/`error`）计数器 calls + 1、tokens 累加实际用量；错误调用也会消耗已产生的 token。
+  - 每次调用顺序：查 `ai_features` + `ai_providers` 是否启用 → 取套餐 + 未过期覆写限额 → `AiMeterService.reserveCall` 在事务内 `SELECT ... FOR UPDATE` 锁当月 `feature='*'` 行，原子检查 `aiMonthlyTokens`（已用 ≥ limit 或 已用 + 本次预留 > limit）与 `aiMonthlyCalls`（已用 + 1 > limit），通过则先占用 1 次调用并预留 `max(maxOutputTokens, 512)` token 预算 → 调官方 `AiService` → `reconcileRun` 同事务写事件并把预留替换为实际 token。
+- 配额语义：超限抛 `403 { statusCode: 403, message: 'Quota exceeded for aiTokens|aiCalls', code: 'QUOTA_EXCEEDED', resource: 'aiTokens'|'aiCalls' }`，此时**不调用供应商**；事件表记一条 `status = quota_denied`，计数器不变（被拒请求不扣配额）。并发请求在预占阶段串行化，不会同时通过过期快照；成功/失败（`ok`/`error`）都会消耗已预占的 1 次调用，并在对账时按实际用量结算 token（错误调用也会消耗已产生的 token）。
 - 不可用/错误映射（响应不泄露供应商原始报错与 Key）：feature 不存在 / feature 或 provider 停用 → 503 `AI_UNAVAILABLE`（不记事件、不调供应商）；功能在 DB 中存在但 API 启动后新增/修改模型或 Key 尚未重新加载 → 503 `AI_UNAVAILABLE`（记 `ai_configuration` 错误事件）；`AiModelError`（供应商报错）→ 503 `AI_MODEL_UNAVAILABLE`（`ai_model_error`）；`AiBudgetExceededError` → 422 `AI_BUDGET_EXCEEDED`；`AiOutputError`（结构化输出不符合 schema）→ 422 `AI_OUTPUT_INVALID`（`ai_output_invalid`）；其他未知错误 → 502 `AI_CALL_FAILED`。
-- 计量明细：`ai_usage_events` 每次 `run` 落 1 条（`tenantId`、`userId`、`feature`、`provider`、`model`、`status = ok|error|quota_denied`、`inputTokens/outputTokens/totalTokens`、`latencyMs`、`requestId`、`errorCode`、`createdAt`）。计数器累加使用单条 `INSERT ... ON CONFLICT DO UPDATE SET calls = calls + EXCLUDED.calls, ...` 原子 upsert，同时写 feature 行与 `'*'` 行，并发不丢计数；记账失败只写日志，不改变业务调用的成功/失败结果（`quota_denied` 记账失败仍返回 403）。
+- 计量明细：`ai_usage_events` 每次 `run` 落 1 条（`tenantId`、`userId`、`feature`、`provider`、`model`、`status = ok|error|quota_denied`、`inputTokens/outputTokens/totalTokens`、`latencyMs`、`requestId`、`errorCode`、`createdAt`）。预占与对账都在事务内完成，feature 行与实际 token 由 `INSERT ... ON CONFLICT DO UPDATE` 原子累加；若模型调用后对账失败，只写错误日志，预占的调用与 token 预算会保留在账本中（宁可多记、不会少记）。
 - 官方包用法：`AiModule.forRootAsync` 在启动时把启用的 feature 注册成模型（`models[code]`，默认重试 2 次）；供应商 `apiKey` 用 AES-256-GCM 加密存库（`v1.<iv>.<tag>.<data>` base64url，`AI_KEY_ENCRYPTION_SECRET` 为 32 字节 base64；开发/测试未配时从 `AUTH_JWT_SECRET` 派生），接口只回显 `apiKeyLast4`。模型名、Base URL、API Key、供应商类型在启动时固定，改动后需重启 API；feature 的 `enabled`、`timeoutMs` 与 `maxOutputTokens` 每次调用实时生效。DB 没有任何启用 feature 时注册占位模型 `default`（指向本地不可达地址），保证空库/新环境可启动，网关在查询 feature 时就会拦截，不会真调用它。
 - 管理台已提供「AI 能力与模型配置」面板：新增/测试供应商、启停、轮换密钥（只写不读，仅展示末四位）、新增/覆盖功能路由。
 - 管理台提供「文件存储」面板（全局容量摘要 + 跨租户文件列表/搜索/状态与可见性筛选/分页）和「审计与事件」面板（审计日志筛选分页 + Outbox 待投递/重试/死信/inbox 概况，可手动刷新）；各面板共用搜索栏、分页、空态、错误重试等管理台组件。
@@ -254,10 +262,11 @@ iOS 端接入步骤（StoreKit 2）：
 | 方法 | 路径 | 角色要求 | 说明 |
 | --- | --- | --- | --- |
 | GET | `/api/v1/tenants/:tenantId/sync/changes` | member | 查询 `since`（游标，默认 `0`）、`limit`（1..500，默认 200）、`resources`（逗号分隔）→ `{ cursor, hasMore, changes }`；`changes[]` 含 `seq/resource/recordId/operation(upsert|delete)/version/payload/changedAt`。删除以 `operation=delete, payload=null` 的墓碑保留 |
-| POST | `/api/v1/tenants/:tenantId/sync/push` | member | 批量推送（1..100 条），每条含 `idempotencyKey/resource/recordId/operation/payload/baseVersion?`；整批在一个事务内执行，任一处理器失败全部回滚；返回 `results[]`（`applied` 或 `conflict`） |
+| POST | `/api/v1/tenants/:tenantId/sync/push` | member | 批量推送（1..100 条），每条含 `idempotencyKey/resource/recordId/operation/payload/baseVersion?`；`baseVersion` 仅对新记录可省略，覆盖已有记录必须显式传入；整批在一个事务内执行，任一处理器失败全部回滚；返回 `results[]`（`applied` 或 `conflict`） |
 
-- 三张表：`sync_records`（`(tenant_id, resource, record_id)` 当前 `version`，删除记 `deleted_at`）、`sync_changes`（append-only 变更流，`seq bigserial` 全局游标）、`sync_mutations`（`(tenant_id, idempotency_key)` 缓存推送结果，重试直接返回相同结果且不重复写入）。
-- 客户端本地记录使用**客户端生成的 UUID**；首次上传不带 `baseVersion`（或传 `0`），之后带上次看到的 `version`。`baseVersion` 不匹配时不写入业务表，返回 `status: 'conflict'` + 服务端当前 `version` 与 `payload`（由资源处理器的 `read` 提供），由客户端合并后再推。
+- 三张表：`sync_records`（`(tenant_id, resource, record_id)` 当前 `version`，删除记 `deleted_at`）、`sync_changes`（append-only 变更流，`seq bigserial` 全局游标）、`sync_mutations`（`(tenant_id, idempotency_key)` 缓存 `requestHash` + 推送结果，重试直接返回相同结果且不重复写入）。
+- 客户端本地记录使用**客户端生成的 UUID**；首次上传不带 `baseVersion`（或传 `0`），之后必须带上次看到的 `version`。已有记录缺少 `baseVersion`、或 `baseVersion` 不匹配时都不写入业务表，返回 `status: 'conflict'` + 服务端当前 `version` 与 `payload`（由资源处理器的 `read` 提供），由客户端合并后再推。相同 `idempotencyKey` 但 `payload/baseVersion` 不同会返回 409；同一记录的并发 push 与 REST 写入通过 PostgreSQL advisory lock 串行化，避免两个请求同时读到旧版本后覆盖。
+- 拉取带 `resources` 过滤时，`cursor` 是最后一条匹配变更的全局 `seq`；若之后复用同一 cursor 期望拉取全部资源，会跳过其他资源。客户端应按“全量游标”与“按资源游标”分开保存。
 - App 接入一张业务表：① 在业务模块实现 `SyncResourceHandler`（`resource`、`apply(conn, ctx)`、可选 `read(conn, tenantId, recordId)`），在 `onModuleInit` 里 `SyncRegistry.register(...)`；② 普通 REST 写接口在同一事务内调用 `SyncRecorder.record(tx, { tenantId, resource, recordId, operation, payload, changedBy })`。示例模块的 `sample_item` 已完整接入（`SampleSyncHandler` + `SampleService`），可复制该模式到 danna 的商品/订单、myhospital 的就诊资料等业务表。
 - `payload` 是完整资源快照（不是增量 patch）；`changedAt` 为服务端时间。`sync_changes` 目前不自动清理，个人/小团队数据量下可长期保留；若以后需要裁剪，应配合快照接口再引入保留期。
 
@@ -268,7 +277,7 @@ iOS 端接入步骤（StoreKit 2）：
 | GET | `/api/v1/users/me/export` | 导出当前账号的全部平台数据（`Content-Disposition: attachment; filename="account-export.json"`）：`user`（资料与头像 URL）、`identities`（Apple 身份与邮箱）、`memberships`（含非 active 记录）、`tenants`（仅当前用户为 active 成员且租户 active）：每个租户的 `role`、`usage`（套餐限额 + 存储 / 本月 AI 用量）、`files`（active 文件元数据 + `downloadUrl`；私有文件为 10 分钟签名 URL、公开文件为永久 URL）、`business`（按贡献者 key 聚合的业务数据；脚手架内置 `sampleItems`，业务模块通过 `AccountExportRegistry.register({ key, exportTenant })` 注册自己的导出器，无需改 `AccountService`） |
 | DELETE | `/api/v1/users/me` | 204；可选 body `{ authorizationCode? }`。按租户逐个加锁处理：个人租户（调用者是唯一 active 成员且为 owner）直接删除租户及其级联数据，并把 active 文件对象通过 outbox `file.deleted` 异步删除；共享租户若还有其他 active owner，或调用者只是 admin/member，则仅移除成员关系并写审计 `member.account_deleted`；若调用者是共享租户最后一个 active owner 但仍有其他 active 成员 → **409** `{ code: 'TENANT_TRANSFER_REQUIRED', resource: '<tenantId>' }` 且事务回滚（需先在成员管理里把他人升为 owner）。提交后撤销该用户全部 refresh token（`revokeAll`），头像通过 outbox `user.objects.deleted` 异步删除，最后硬删用户（Apple 身份、membership 级联，文件 `uploaded_by` / 业务数据 `created_by` 置空） |
 
-- **Sign in with Apple 撤回（可选）**：配置 `APPLE_TEAM_ID`、`APPLE_KEY_ID`、`APPLE_PRIVATE_KEY`（PKCS#8 PEM，可带 `\n` 转义，三项必须同时配置且需 `APPLE_CLIENT_IDS`）后，`DELETE /users/me` 若携带 iOS 登录时拿到的 `authorizationCode`，后端会用 ES256 `client_secret` 向 Apple 换取 refresh token 并调用 `/auth/revoke` 撤回授权；未配置或 Apple 调用失败只记日志，不阻塞账号删除。
+- **Sign in with Apple 撤回**：配置 `APPLE_TEAM_ID`、`APPLE_KEY_ID`、`APPLE_PRIVATE_KEY`（PKCS#8 PEM，可带 `\n` 转义，三项必须同时配置且需 `APPLE_CLIENT_IDS`）后，`DELETE /users/me` **必须**携带 iOS 最新登录获取的 `authorizationCode`（缺省 422 `APPLE_AUTHORIZATION_CODE_REQUIRED`），后端会先用 ES256 `client_secret` 向 Apple 换取 token 并调用 `/auth/revoke`，成功后才启动删除事务；撤回失败返回 502 `APPLE_REVOCATION_FAILED` 且不删除任何数据，客户端可重试。未配置撤回凭证的环境（如本地开发）记录警告后跳过撤回，不阻塞账号删除；生产环境应配置凭证以完成合规闭环。
 
 ## 已实现的功能要点
 
@@ -282,9 +291,9 @@ iOS 端接入步骤（StoreKit 2）：
 - 个人租户与通用同步：`POST /tenants/personal` 幂等开通个人租户（`kind = personal`）；`SyncModule` 提供增量拉取、删除墓碑、客户端 UUID、幂等推送、`baseVersion` 冲突检测与资源处理器注册；`sample_item` 作为接入示例同时覆盖 REST 写与同步推送。
 - 可扩展账号导出：业务模块通过 `AccountExportRegistry` 注册导出贡献者，导出结果的 `business` 自动聚合，不需要修改 `AccountService`。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
-- AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额在调用前判定；每次调用写事件 + 原子累加 feature/租户合计两类计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
+- AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额通过行锁预占保证并发不击穿，调用后按实际用量对账；每次调用写事件并累计 feature/租户合计计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 侧栏分区导航（`?tab=` 可刷新/回退）→「运营概览」（平台健康、租户/用户/活跃文件/Outbox 死信真实指标与快捷入口）→「租户与用户」（租户列表 + 独立详情卡片：成员、用量进度条、改套餐、配额覆写、启停；用户列表 + 详情卡片）→「AI 网关」（供应商、密钥轮换、测试、功能路由）→「文件存储」（容量摘要、跨租户文件筛选）→「审计与事件」（审计日志 + Outbox 概况）；管理能力通过 Bearer token 传递，不依赖 cookie。
-- 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销、可选 Apple 授权撤回；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
+- 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销、配置凭证后强制并先完成 Apple 授权撤回；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
 - Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai / account，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例、账号注销个人租户/共享租户 409/outbox 清理/导出用例、个人租户并发幂等/同步游标分页/幂等推送/版本冲突/墓碑/批次回滚用例）。
 
 ## 常用脚本（根目录）
@@ -356,13 +365,18 @@ pnpm --filter web build
 
 ## 安全默认值
 
-- Helmet 安全响应头；Zod 输入校验（统一 422 错误结构）。
-- 全局限流 + 认证端点更严格的 `@Throttle`。
-- 双域均默认拒绝未认证请求（tenant 域用 `AuthenticationGuard`，管理员域用 `AdminAuthGuard`）。
+- Helmet 安全响应头；Zod 输入校验（统一 422 错误结构）；生产环境未知错误不返回内部细节，非生产环境返回错误消息便于排查。
+- 全局限流 + 认证端点更严格的 `@Throttle`；管理端列表/洞察/AI 配置路由另有 60 次/分钟限流。
+- 双域均默认拒绝未认证请求（tenant 域用 `AuthenticationGuard`，管理员域用 `AdminAuthGuard`）；管理员 JWT 携带 `tv`（`tokenVersion`），禁用/重置/修改密码后旧 token 立即失效。
+- 管理员密码创建/重置/修改要求 ≥12 位且包含大小写、数字、符号；连续 5 次登录失败锁定 15 分钟；seed 不提供默认密码且不打印密码。
 - 密码使用 `@nestjs/authentication` 的哈希策略；会话 / 刷新令牌只存哈希；登出与会话撤销即时生效。
-- pino 日志脱敏 `cookie`、`password`、`authorization` 等字段。
+- pino 日志脱敏 `cookie`、`password`、`authorization`、`refreshToken`、`identityToken`、`authorizationCode`、`apiKey`、`receipt`、`signedPayload` 等字段；业务事件日志不记录用户输入正文（如 sample 标题）。
+- 旧头像平铺路由回查 active 用户引用后才返回文件；Web 同源 `/api` 代理仅允许常规 HTTP 方法、请求体上限 10 MiB、上游超时 30 秒。
+- 定时维护任务（outbox 清理、文件过期/用量重算）捕获异常并记录错误日志，不让调度器异常冒泡。
 
 ## 备注
 
 - 本仓库当前按“单机、无 Docker 部署、无 Redis/无付费服务”约束做脚手架默认值。
-- 根目录 `.npmrc` 指向 `https://registry.npmmirror.com`（国内网络安装更稳定）；如需切回官方源可删除后重新安装。
+- 根目录不强制固定 npm registry；需要国内镜像时可在本机 pnpm 配置或环境变量中设置（如 `npm_config_registry=https://registry.npmmirror.com`）。
+- `APPLE_ENVIRONMENT` 用于 App Store Server API 状态复核，未设置时默认 `production`；本地沙盒联调请显式设为 `sandbox`。
+- 历史设计/计划文档索引见 `docs/superpowers/README.md`。

@@ -89,7 +89,7 @@
 - Modify: `.env.example`、`README.md`（同步 `WEB_ORIGINS` 与 `PUBLIC_API_BASE` 说明；此处仅改 `WEB_ORIGIN` 相关段落）
 
 **Interfaces:**
-- Produces: `AppConfig.webOrigins: string[]`（已去尾斜杠、已去空白、已去空项，默认 `['http://localhost:5180']`）；`AppConfig.webOrigin` 删除。
+- Produces: `AppConfig.webOrigins: string[]`（已去尾斜杠、已去空白、已去空项，默认 `['http://localhost:5173']`）；`AppConfig.webOrigin` 删除。
 - Produces: 认证链接默认值使用 `webOrigins[0]`。
 
 - [ ] **Step 1: 写失败测试**

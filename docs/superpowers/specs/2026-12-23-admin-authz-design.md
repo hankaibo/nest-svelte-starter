@@ -83,7 +83,7 @@ iOS 客户端后续会请求同一个 `api-xxx` 域名，本期不实现。
 
 ### 5.5 CORS 与 CSRF
 
-- 配置项 `WEB_ORIGIN` 改为 `WEB_ORIGINS`（逗号分隔，解析为数组），默认 `http://localhost:5180`。
+- 配置项 `WEB_ORIGIN` 改为 `WEB_ORIGINS`（逗号分隔，解析为数组），默认 `http://localhost:5173`。
 - CORS：`enableCors({ origin: webOrigins, credentials: true })`。
 - CSRF：`enableCsrfProtection({ trustedOrigins: webOrigins })`，与 `session.trustedOrigins` 共用同一列表。
 - 生产环境每个项目只配置自己的后台域名，例如 `https://xxx.mypandora.cn`。

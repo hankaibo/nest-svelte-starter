@@ -27,7 +27,7 @@
 | helmet 9 默认 `Cross-Origin-Resource-Policy: same-origin` 挡住 Web 跨域 `<img>` | 文件读取响应为 `cross-origin`，其余 API 仍保持严格默认 | Task 2 Step 2（e2e 断言响应头） |
 | 客户端伪造 MIME / 上传 SVG 或从 `originalname` 构造路径 | 字节签名不符返回 `415`，存储 key 为 UUID + 扩展名，与原始文件名无关 | Task 2 Step 2（伪装 PNG 的 SVG）、Task 3 Step 5（key 格式与旧文件清理） |
 | `FormData` 上传被手动设置 `Content-Type` 破坏 boundary | `apiUpload` 不传 `Content-Type`，由浏览器设置 | Task 4 Step 1（单元测试断言 headers） |
-| `local` 模式未配置公开基址导致 `Storage.url()` 抛错 / `avatarUrl` 无效 | 开发默认 `http://localhost:4100/api/v1/files`，生产 `local` 要求 `STORAGE_PUBLIC_BASE_URL`、`oss` 要求 `OSS_CDN_BASE_URL`，返回的 `url` 可 GET | Task 1 Step 2 + Task 2 Step 5 |
+| `local` 模式未配置公开基址导致 `Storage.url()` 抛错 / `avatarUrl` 无效 | 开发默认 `http://localhost:3000/api/v1/files`，生产 `local` 要求 `STORAGE_PUBLIC_BASE_URL`、`oss` 要求 `OSS_CDN_BASE_URL`，返回的 `url` 可 GET | Task 1 Step 2 + Task 2 Step 5 |
 | 头像替换/删除留下孤立文件或删除失败破坏 DB 状态 | 替换/删除后旧 key `GET` 返回 `404`，`/auth/me` 与管理员列表的 `avatarKey`/`avatarUrl` 同步更新；文件删除失败仅记日志 | Task 3 Step 5 |
 
 ---
@@ -53,7 +53,7 @@
 在 `app.config.spec.ts` 增加：
 - `validateEnv({ ...baseEnv(), NODE_ENV: 'production', STORAGE_DRIVER: 'local' })` 抛 `/STORAGE_PUBLIC_BASE_URL/`；
 - `validateEnv({ ...baseEnv(), NODE_ENV: 'production', STORAGE_DRIVER: 'oss' })` 抛 `/OSS_CDN_BASE_URL/`（补齐其他 OSS 必填项）；
-- `loadAppConfig()` 在开发态默认 `storage.publicBaseUrl === 'http://localhost:4100/api/v1/files'`，配置 `STORAGE_PUBLIC_BASE_URL=https://api-xxx.mypandora.cn/api/v1/files/` 后去掉尾部斜杠。
+- `loadAppConfig()` 在开发态默认 `storage.publicBaseUrl === 'http://localhost:3000/api/v1/files'`，配置 `STORAGE_PUBLIC_BASE_URL=https://api-xxx.mypandora.cn/api/v1/files/` 后去掉尾部斜杠。
 
 在 `contracts-runtime.spec.ts` 增加：`uploadedFileSchema.safeParse` 接受 `{ key, url, contentType, size }` 并拒绝缺字段；`authUserSchema` 解析结果含 `avatarKey` 与 `avatarUrl`。
 
