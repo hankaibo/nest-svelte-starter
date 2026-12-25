@@ -325,7 +325,7 @@ describe('tenant members and last-owner protection (e2e)', () => {
     expect(invalid.status).toBe(422);
   });
 
-  it('serializes concurrent demotions of two owners across 10 tenants (one 200, one 409 each)', async () => {
+  it('serializes concurrent demotions of two owners across 10 tenants (one succeeds, one is refused)', async () => {
     const first = await signIn('apple-sub-race-a');
     const second = await signIn('apple-sub-race-b');
     const tenantIds = Array.from({ length: 10 }, (_, i) => `Race ${i}`);
@@ -339,8 +339,10 @@ describe('tenant members and last-owner protection (e2e)', () => {
           http().patch(`${url}/${first.user.id}`).set(auth(second.accessToken)).send({ role: 'admin' }),
           http().patch(`${url}/${second.user.id}`).set(auth(first.accessToken)).send({ role: 'admin' }),
         ]);
+        const rejected = a.status === 200 ? b : a;
         return {
           statuses: [a.status, b.status].sort((x, y) => x - y),
+          rejectedMessage: rejected.body.message as string | undefined,
           owners: await ownersOf(tenantId),
           audit: await auditActions(tenantId),
         };
@@ -348,7 +350,16 @@ describe('tenant members and last-owner protection (e2e)', () => {
     );
 
     for (const result of results) {
-      expect(result.statuses).toEqual([200, 409]);
+      // Both requests pass TenantGuard while still owners when they race at the tenant lock,
+      // so the loser gets the last-owner conflict (409). If the winner commits before the
+      // loser's TenantGuard reads its membership, the loser is already an admin trying to
+      // manage an owner and is refused with 403 instead.
+      expect(result.statuses).toHaveLength(2);
+      expect(result.statuses[0]).toBe(200);
+      expect([403, 409]).toContain(result.statuses[1]);
+      expect(result.rejectedMessage).toBe(
+        result.statuses[1] === 409 ? 'Tenant must keep at least one owner' : 'Only owners can manage owners',
+      );
       expect(result.owners).toHaveLength(1);
       expect(result.audit).toEqual(['tenant.created', 'member.role_changed']);
     }
