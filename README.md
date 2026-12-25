@@ -47,7 +47,7 @@ nest-svelte-starter/
 │   │   │   │   ├── sample/     # 示例资源：/sample-items + outbox + 导出贡献者 + 同步资源
 │   │   │   │   ├── files/      # 租户文件上传/签名 URL/配额/头像
 │   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
-│   │   └── test/               # e2e 测试（admin / tenant-auth / files / sample / members / entitlements）
+│   │   └── test/               # e2e 测试（11 个 *.e2e-spec.ts，清单与运行前提见下文「测试」）
 │   └── web/                      # SvelteKit 前端（默认 5173）
 │       └── src/
 │           ├── routes/
@@ -297,9 +297,9 @@ iOS 端接入步骤（StoreKit 2）：
 - 可扩展账号导出：业务模块通过 `AccountExportRegistry` 注册导出贡献者，导出结果的 `business` 自动聚合，不需要修改 `AccountService`。
 - 契约共享：`packages/contracts` 的 Zod schema 同时被 API 校验和 Web 复用。
 - AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额通过行锁预占保证并发不击穿，调用后按实际用量对账；每次调用写事件并累计 feature/租户合计计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
-- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 侧栏分区导航（`?tab=` 可刷新/回退）→「运营概览」（平台健康、租户/用户/活跃文件/Outbox 死信真实指标与快捷入口）→「租户与用户」（租户列表 + 独立详情卡片：成员、用量进度条、改套餐、配额覆写、启停；用户列表 + 详情卡片）→「AI 网关」（供应商、密钥轮换、测试、功能路由）→「文件存储」（容量摘要、跨租户文件筛选）→「审计与事件」（审计日志 + Outbox 概况）；管理能力通过 Bearer token 传递，不依赖 cookie。
+- Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 侧栏分区导航（`?tab=` 可刷新/回退）→「运营概览」（平台健康、租户/用户/活跃文件/Outbox 死信真实指标与快捷入口）→「租户与用户」（租户列表 + 独立详情卡片：成员、用量进度条、改套餐、配额覆写、启停；用户列表 + 详情卡片）→「AI 网关」（供应商、密钥轮换、测试、功能路由）→「文件存储」（容量摘要、跨租户文件筛选）→「审计与事件」（审计日志 + Outbox 概况）→「管理员与密码」（修改本人密码；superadmin 可创建/启停/重置其他管理员密码并查看平台治理审计最近记录）；管理能力通过 Bearer token 传递，不依赖 cookie。
 - 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销；Apple 撤回失败不阻塞注销，临时失败经 outbox 异步重试（凭证加密存储）；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
-- Drizzle schema + SQL 迁移、seed、e2e（admin / tenant-auth / files / sample / members / entitlements / ai / account，含 10 租户并发 owner 降级/对抗用例、文件配额 413/签名 URL 过期/跨租户/重算用例、AI 记账/错误映射/配额 403/Key 脱敏/并发计数用例、账号注销个人租户/共享租户 409/outbox 清理/导出用例、个人租户并发幂等/同步游标分页/幂等推送/版本冲突/墓碑/毒丸批内隔离用例）。
+- Drizzle schema + SQL 迁移、seed，以及覆盖 11 个域的 e2e（`admin` / `admin-insights` / `tenant-auth` / `files` / `sample` / `members` / `entitlements` / `ai` / `account` / `billing` / `sync`），包含 superadmin 权限与平台治理审计、10 租户并发 owner 降级/对抗、文件配额 413 与 staging→final 直传及签名 URL 过期、AI 记账/预占对账/配额 403/Key 脱敏/并发计数、账号注销与 Apple 撤回重试、同步单条隔离/DB 约束错误转 `failed`/游标分页/版本冲突/墓碑用例。
 
 ## 常用脚本（根目录）
 
@@ -308,11 +308,11 @@ iOS 端接入步骤（StoreKit 2）：
 | `pnpm dev` | 并行启动 API 与 Web 开发服务 |
 | `pnpm dev:api` / `pnpm dev:web` | 单独启动某一端 |
 | `pnpm build` | 构建 API 与 Web |
-| `pnpm check` | 类型检查（API tsc + Web svelte-check） |
+| `pnpm check` | 类型检查（contracts tsc + API tsc + Web svelte-check） |
 | `pnpm lint` | API oxlint；Web Prettier check + oxlint |
 | `pnpm format` | 两端 Prettier 格式化 |
-| `pnpm test` | 单元测试（API + Web） |
-| `pnpm test:e2e` | API e2e（需要 `TEST_DATABASE_URL`） |
+| `pnpm test` | 单元测试（先构建 contracts，再跑 API + Web Vitest 单测） |
+| `pnpm test:e2e` | API e2e（需 `TEST_DATABASE_URL` 且库名以 `_test` 结尾；**会 TRUNCATE 清空该库业务表**） |
 | `pnpm db:generate` | 根据 schema 生成迁移 SQL（读取根目录 `.env`） |
 | `pnpm db:migrate` | 应用待执行迁移 |
 | `pnpm db:push` | 直接将 schema 同步到数据库（不适合生产迁移流程） |
@@ -323,16 +323,28 @@ iOS 端接入步骤（StoreKit 2）：
 ## 测试
 
 ```bash
-# 单元测试
+# 单元测试（无需数据库）
 pnpm test
 
-# e2e（先准备测试库）
+# 类型检查（新环境建议先跑，确保 contracts 的 dist 已生成）
+pnpm check
+
+# e2e（必须先创建独立测试库）
 createdb nest_svelte_starter_test
 TEST_DATABASE_URL=postgres://<user>@localhost:5432/nest_svelte_starter_test pnpm --filter api test:e2e
 ```
 
-- API e2e 位于 `apps/api/test/{admin,tenant-auth,files,sample,members,entitlements,ai,account,billing}.e2e-spec.ts`（tenant 域通过 stub Apple verifier 或直接用 `TokenService.issue()` 签发 token 绕过 SIWA 10 次/分钟限流；`files` 验证配额 413/签名 URL/重算；`billing` 用 `test/helpers/apple-test-jws.ts` 运行时通过 openssl 生成临时 Root→Intermediate→Leaf 证书链签发真实 ES256 JWS，测试根证书通过 `APPLE_ROOT_CA_PEM` 注入做钉扎验证，仓库不落任何测试私钥）。
+> ⚠️ **e2e 会清空数据库**：各 e2e spec 启动前会执行 `migrate` 并对业务表执行 `TRUNCATE ... CASCADE`。`apps/api/test/setup-env.ts` 默认连接 `localhost:5432/nest_svelte_starter_test`，或用 `TEST_DATABASE_URL` 覆盖；防呆保护会**强制要求库名以 `_test` 结尾**（否则启动即报错退出）。**严禁把 `TEST_DATABASE_URL` 指向开发库或生产库**（如 `nest_svelte_starter_dev`）。
+
+- 首次跑测试前若改过 `packages/contracts`，先执行 `pnpm --filter @starter/contracts build`（其 `exports` 指向 `dist/`）。
+- API e2e 位于 `apps/api/test/*.e2e-spec.ts`（共 11 个：`admin`、`admin-insights`、`tenant-auth`、`files`、`sample`、`members`、`entitlements`、`ai`、`account`、`billing`、`sync`，配置 `fileParallelism: false` 串行执行）。tenant 域通过 stub Apple verifier 或直接用 `TokenService.issue()` 签发 token 绕过 SIWA 10 次/分钟限流；`files` 验证配额 413/直传 staging→final/签名 URL/重算；`billing` 用 `test/helpers/apple-test-jws.ts` 运行时通过 openssl 生成临时 Root→Intermediate→Leaf 证书链签发真实 ES256 JWS，测试根证书通过 `APPLE_ROOT_CA_PEM` 注入做钉扎验证，仓库不落任何测试私钥。
 - Web 单元测试位于 `apps/web/src/**/*.spec.ts`。
+
+## CI
+
+`.github/workflows/ci.yml` 在 GitHub Actions 上执行两类检查：
+1. **check-and-unit**：Node 24 + pnpm 安装后构建 contracts，运行 `pnpm check`、`pnpm lint` 与前后端单元测试（无需数据库）。
+2. **api-e2e**：启动临时 `postgres:18` service 容器并指向 `_test` 库名，运行全部 API e2e（每个 spec 自动执行 Drizzle `migrate`，从而验证空库全量迁移链路）。
 
 ## 生产部署（推荐：Cloudflare + 单台 ECS）
 

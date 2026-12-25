@@ -1,12 +1,15 @@
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { assertE2eDatabaseUrl } from './helpers/e2e-db-guard.js';
 
 // Environment for the e2e run. Loaded before any app module so ConfigModule picks it up.
-// Override TEST_DATABASE_URL to point at another database.
-process.env.NODE_ENV = 'test';
-process.env.DATABASE_URL =
+// Override TEST_DATABASE_URL to point at another test database (must end in `_test`).
+const e2eDatabaseUrl =
   process.env.TEST_DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/nest_svelte_starter_test';
+assertE2eDatabaseUrl(e2eDatabaseUrl);
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = e2eDatabaseUrl;
 process.env.APP_NAME = 'nest-svelte-starter-test';
 process.env.API_PORT = '0';
 process.env.API_PREFIX = 'api';

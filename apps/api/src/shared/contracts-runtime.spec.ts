@@ -2,6 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+// pnpm recursive scripts and CI may set FORCE_COLOR=1, which makes child `console.log(boolean)`
+// emit ANSI escapes and breaks exact output assertions. Pin colors off for the child Node.
+const childEnv = { ...process.env, FORCE_COLOR: '0', NO_COLOR: '1' };
+
 describe('@starter/contracts runtime export', () => {
   it('loads under plain Node, as nest start and start:prod do', () => {
     const output = execFileSync(
@@ -11,7 +15,7 @@ describe('@starter/contracts runtime export', () => {
         '-e',
         "import('@starter/contracts').then((m) => console.log(m.adminSignInSchema.safeParse({ email: 'a@b.co', password: 'correct horse battery' }).success))",
       ],
-      { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
+      { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8', env: childEnv },
     );
     expect(output.trim()).toBe('true');
   });
@@ -45,7 +49,7 @@ describe('@starter/contracts runtime export', () => {
           console.log(JSON.stringify({ file: file.success && file.data.visibility === 'private', missing, badVisibility, provider: provider.success && provider.data.kind === 'openai-compatible', badProviderUrl, apple: apple.success, badApple, tenantId: item.tenantId, paged: paged.data.length, emptyDelete: emptyDelete.success && emptyDelete.data.authorizationCode === undefined, badDelete }));
         })`,
       ],
-      { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8' },
+      { cwd: resolve(import.meta.dirname, '../..'), encoding: 'utf8', env: childEnv },
     );
     expect(JSON.parse(output.trim())).toEqual({
       file: true,
