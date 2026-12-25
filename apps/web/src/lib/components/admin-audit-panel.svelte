@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/api/admin.js';
 	import { errorMessage } from '#lib/api/client.js';
 	import type { AdminAuditEvent, AdminEventsOverview } from '#lib/api/types.js';
-	import { describeActor, previewJson, shortId } from '#lib/admin-insights.js';
+	import { describeActor, isUuid, previewJson, shortId } from '#lib/admin-insights.js';
 	import { formatCount } from '#lib/entitlements.js';
 	import { formatDate } from '#lib/redirect.js';
 	import AdminEmptyState from '#lib/components/admin-empty-state.svelte';
@@ -14,6 +15,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -30,13 +32,15 @@
 	let actionInput = $state('');
 	let activeAction = $state('');
 	let actorFilter = $state<'' | 'user' | 'platform_admin' | 'system'>('');
+	let tenantInput = $state('');
+	let activeTenantId = $state('');
 
 	let events = $state<AdminEventsOverview | null>(null);
 	let eventsLoading = $state(true);
 	let eventsBusy = $state(false);
 	let eventsError = $state('');
 
-	const hasAuditFilter = $derived(Boolean(activeAction || actorFilter));
+	const hasAuditFilter = $derived(Boolean(activeAction || actorFilter || activeTenantId));
 
 	async function loadAudits(options: { silent?: boolean } = {}) {
 		if (options.silent) auditRefreshing = true;
@@ -46,6 +50,7 @@
 			const data = await adminApi.listAdminAuditLogs({
 				page: auditPage,
 				limit: PAGE_SIZE,
+				tenantId: activeTenantId || undefined,
 				action: activeAction || undefined,
 				actorType: actorFilter || undefined
 			});
@@ -62,8 +67,14 @@
 	}
 
 	function applyAuditFilters() {
+		const tenantId = tenantInput.trim();
+		if (tenantId && !isUuid(tenantId)) {
+			toast.error('租户 ID 需为完整 UUID');
+			return;
+		}
 		auditPage = 1;
 		activeAction = actionInput.trim();
+		activeTenantId = tenantId;
 		void loadAudits();
 	}
 
@@ -71,6 +82,8 @@
 		actionInput = '';
 		activeAction = '';
 		actorFilter = '';
+		tenantInput = '';
+		activeTenantId = '';
 		auditPage = 1;
 		void loadAudits();
 	}
@@ -115,6 +128,12 @@
 					onSubmit={applyAuditFilters}
 					onClear={resetAuditFilters}
 				>
+					<Input
+						bind:value={tenantInput}
+						class="h-8 w-44 font-mono text-xs"
+						placeholder="租户 ID（UUID）"
+						aria-label="按租户 ID 筛选"
+					/>
 					<select
 						class="h-8 rounded-md border bg-background px-2 text-xs"
 						aria-label="操作者类型"

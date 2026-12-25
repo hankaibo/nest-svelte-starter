@@ -5,6 +5,7 @@
 	import { errorMessage } from '#lib/api/client.js';
 	import type {
 		AdminTenantDetail,
+		AppleSubscriptionView,
 		Plan,
 		PlanLimitKey,
 		Tenant,
@@ -12,6 +13,11 @@
 		TenantStatus,
 		TenantUsage
 	} from '#lib/api/types.js';
+	import {
+		appleEnvironmentLabel,
+		subscriptionStatusLabel,
+		subscriptionStatusVariant
+	} from '#lib/billing.js';
 	import {
 		LIMIT_FIELDS,
 		buildOverrideInputs,
@@ -62,6 +68,7 @@
 	let plans = $state<Plan[]>([]);
 	let entitlements = $state<TenantEntitlements | null>(null);
 	let usage = $state<TenantUsage | null>(null);
+	let billing = $state<AppleSubscriptionView | null>(null);
 	let selectedPlan = $state('');
 	let overrideDrafts = $state<OverrideDrafts>(emptyOverrideDrafts());
 	let savingPlan = $state(false);
@@ -128,16 +135,18 @@
 	}
 
 	async function loadDetail(id: string) {
-		const [detailData, planList, entitlementData, usageData] = await Promise.all([
+		const [detailData, planList, entitlementData, usageData, billingData] = await Promise.all([
 			adminApi.getTenant(id),
 			adminApi.listPlans(),
 			adminApi.getTenantEntitlements(id),
-			adminApi.getTenantUsage(id)
+			adminApi.getTenantUsage(id),
+			adminApi.getTenantSubscription(id)
 		]);
 		detail = detailData;
 		plans = planList;
 		entitlements = entitlementData;
 		usage = usageData;
+		billing = billingData;
 		selectedPlan = entitlementData.plan;
 		overrideDrafts = draftsFromOverrides(entitlementData.overrides);
 	}
@@ -164,6 +173,7 @@
 		detail = null;
 		entitlements = null;
 		usage = null;
+		billing = null;
 		detailError = '';
 		detailLoading = true;
 		try {
@@ -179,19 +189,22 @@
 		detail = null;
 		entitlements = null;
 		usage = null;
+		billing = null;
 		detailError = '';
 		detailId = null;
 	}
 
 	async function refreshEntitlements(id: string) {
-		const [detailData, entitlementData, usageData] = await Promise.all([
+		const [detailData, entitlementData, usageData, billingData] = await Promise.all([
 			adminApi.getTenant(id),
 			adminApi.getTenantEntitlements(id),
-			adminApi.getTenantUsage(id)
+			adminApi.getTenantUsage(id),
+			adminApi.getTenantSubscription(id)
 		]);
 		detail = detailData;
 		entitlements = entitlementData;
 		usage = usageData;
+		billing = billingData;
 		selectedPlan = entitlementData.plan;
 		overrideDrafts = draftsFromOverrides(entitlementData.overrides);
 	}
@@ -212,7 +225,7 @@
 
 	async function saveOverrides(tenantId: string) {
 		if (!entitlements) return;
-		const built = buildOverrideInputs(overrideDrafts, entitlements.overrides);
+		const built = buildOverrideInputs(overrideDrafts);
 		if (!built.ok) {
 			toast.error(built.message);
 			return;
@@ -462,6 +475,86 @@
 						{/if}
 					</section>
 
+					<section class="flex flex-col gap-2">
+						<div class="flex flex-wrap items-center gap-2">
+							<h3 class="text-sm font-medium">Apple 订阅</h3>
+							{#if billing}
+								<Badge variant="outline">{billing.plan}</Badge>
+								<span class="text-xs text-muted-foreground">
+									套餐来源：{billing.planSource === 'apple_iap'
+										? 'Apple 订阅'
+										: billing.planSource === 'manual'
+											? '手动套餐'
+											: '默认套餐'}
+								</span>
+							{/if}
+						</div>
+						{#if !billing}
+							<Skeleton class="h-24 w-full" />
+						{:else if billing.subscriptions.length === 0}
+							<AdminEmptyState
+								message="该租户暂无 Apple 订阅记录。"
+								hint="手动套餐或默认套餐的租户不会生成订阅链。"
+							/>
+						{:else}
+							<div class="flex flex-col gap-2">
+								{#each billing.subscriptions as subscription (subscription.id)}
+									<article class="rounded-lg border p-3 text-sm">
+										<div class="flex flex-wrap items-center gap-2">
+											<Badge variant={subscriptionStatusVariant(subscription.status)}>
+												{subscriptionStatusLabel(subscription.status)}
+											</Badge>
+											<span class="font-medium">{subscription.plan}</span>
+											<span class="font-mono text-xs text-muted-foreground">
+												{subscription.productId}
+											</span>
+											<Badge variant="outline">
+												{appleEnvironmentLabel(subscription.environment)}
+											</Badge>
+											<Badge variant="outline">
+												自动续费{subscription.autoRenewStatus ? '开启' : '关闭'}
+											</Badge>
+										</div>
+										<dl class="mt-3 grid gap-x-4 gap-y-2 text-xs sm:grid-cols-2">
+											<div>
+												<dt class="text-muted-foreground">原始交易号</dt>
+												<dd class="font-mono break-all">{subscription.originalTransactionId}</dd>
+											</div>
+											<div>
+												<dt class="text-muted-foreground">最近交易号</dt>
+												<dd class="font-mono break-all">{subscription.lastTransactionId}</dd>
+											</div>
+											<div>
+												<dt class="text-muted-foreground">当前到期时间</dt>
+												<dd>
+													{subscription.expiresAt ? formatDate(subscription.expiresAt) : '—'}
+												</dd>
+											</div>
+											<div>
+												<dt class="text-muted-foreground">宽限截止时间</dt>
+												<dd>
+													{subscription.gracePeriodExpiresAt
+														? formatDate(subscription.gracePeriodExpiresAt)
+														: '—'}
+												</dd>
+											</div>
+											<div>
+												<dt class="text-muted-foreground">最近校验时间</dt>
+												<dd>{formatDate(subscription.lastVerifiedAt)}</dd>
+											</div>
+											<div>
+												<dt class="text-muted-foreground">App Account Token</dt>
+												<dd class="font-mono break-all">
+													{subscription.appAccountToken ?? '—'}
+												</dd>
+											</div>
+										</dl>
+									</article>
+								{/each}
+							</div>
+						{/if}
+					</section>
+
 					{#if entitlements}
 						<div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
 							<section class="flex flex-col gap-3">
@@ -547,13 +640,13 @@
 									>
 										<span>限额项</span>
 										<span>覆写值</span>
-										<span>备注（可选）</span>
+										<span>备注 / 过期时间（可选）</span>
 									</div>
 									{#each LIMIT_FIELDS as field (field.key)}
 										<div
-											class="grid gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)] sm:items-center"
+											class="grid gap-2 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_minmax(0,1fr)] sm:items-start"
 										>
-											<div class="text-sm sm:text-xs">
+											<div class="pt-1 text-sm sm:text-xs">
 												<span class="font-medium sm:font-normal">{field.label}</span>
 												<span class="mt-0.5 block text-xs text-muted-foreground">
 													默认 {formatLimit(field, planDefault(field.key))}
@@ -567,13 +660,37 @@
 												aria-label={`${field.label}覆写值`}
 												bind:value={overrideDrafts[field.key].value}
 											/>
-											<Input
-												type="text"
-												class="h-8"
-												placeholder="备注"
-												aria-label={`${field.label}备注`}
-												bind:value={overrideDrafts[field.key].note}
-											/>
+											<div class="flex flex-col gap-2">
+												<Input
+													type="text"
+													class="h-8"
+													placeholder="备注"
+													aria-label={`${field.label}备注`}
+													bind:value={overrideDrafts[field.key].note}
+												/>
+												<div class="flex items-center gap-1.5">
+													<Input
+														type="datetime-local"
+														class="h-8 min-w-0 flex-1"
+														title="过期时间（本地时间，留空表示长期有效）"
+														aria-label={`${field.label}过期时间`}
+														bind:value={overrideDrafts[field.key].expiresAt}
+													/>
+													{#if overrideDrafts[field.key].expiresAt}
+														<Button
+															type="button"
+															variant="ghost"
+															size="sm"
+															onclick={() => {
+																overrideDrafts[field.key].expiresAt = '';
+															}}
+														>
+															清除
+														</Button>
+													{/if}
+												</div>
+												<span class="text-xs text-muted-foreground">过期时间留空表示长期有效</span>
+											</div>
 										</div>
 									{/each}
 									<div>

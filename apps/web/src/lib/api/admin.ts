@@ -17,6 +17,7 @@ import type {
 	AiFeature,
 	AiProvider,
 	AiProviderTestResult,
+	AppleSubscriptionView,
 	CreateAiProviderInput,
 	AdminUserDetail,
 	HealthResult,
@@ -102,6 +103,10 @@ export const adminApi = {
 
 	getTenantUsage(id: string) {
 		return api<TenantUsage>(`/admin/tenants/${id}/usage`);
+	},
+
+	getTenantSubscription(id: string) {
+		return api<AppleSubscriptionView>(`/admin/tenants/${id}/subscription`);
 	},
 
 	listAdminFiles(filters: AdminFileFilters = {}) {

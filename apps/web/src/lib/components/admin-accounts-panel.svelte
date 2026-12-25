@@ -32,8 +32,10 @@
 	let busyId = $state<string | null>(null);
 
 	let auditEvents = $state<AdminPlatformAuditEvent[]>([]);
+	let auditLimit = $state(20);
 	let auditLoading = $state(false);
 	let auditError = $state('');
+	let auditRequestId = 0;
 
 	const isSuperadmin = $derived(auth.user?.role === 'superadmin');
 
@@ -70,14 +72,18 @@
 			auditEvents = [];
 			return;
 		}
+		const requestId = ++auditRequestId;
 		auditLoading = true;
 		auditError = '';
 		try {
-			auditEvents = await adminApi.listPlatformAuditEvents({ limit: 20 });
+			const data = await adminApi.listPlatformAuditEvents({ limit: auditLimit });
+			if (requestId !== auditRequestId) return;
+			auditEvents = data;
 		} catch (error) {
+			if (requestId !== auditRequestId) return;
 			auditError = errorMessage(error);
 		} finally {
-			auditLoading = false;
+			if (requestId === auditRequestId) auditLoading = false;
 		}
 	}
 
@@ -352,8 +358,31 @@
 
 		<Card.Root>
 			<Card.Header>
-				<Card.Title>平台治理审计</Card.Title>
-				<Card.Description>最近 20 条平台管理员治理操作（仅超级管理员可见）。</Card.Description>
+				<div class="flex flex-wrap items-start justify-between gap-3">
+					<div>
+						<Card.Title>平台治理审计</Card.Title>
+						<Card.Description>
+							最近 {auditLimit} 条平台管理员治理操作（仅超级管理员可见）。
+						</Card.Description>
+					</div>
+					<label class="flex items-center gap-2 text-xs text-muted-foreground">
+						<span>显示条数</span>
+						<select
+							class="h-8 rounded-md border bg-background px-2 text-xs"
+							aria-label="平台治理审计显示条数"
+							value={auditLimit}
+							disabled={auditLoading}
+							onchange={(event) => {
+								auditLimit = Number(event.currentTarget.value);
+								void loadAuditEvents();
+							}}
+						>
+							<option value={20}>最近 20 条</option>
+							<option value={50}>最近 50 条</option>
+							<option value={100}>最近 100 条</option>
+						</select>
+					</label>
+				</div>
 			</Card.Header>
 			<Card.Content>
 				{#if auditLoading}

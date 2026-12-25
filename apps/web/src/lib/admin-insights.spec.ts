@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { describeActor, formatDurationMs, previewJson, shortId } from './admin-insights';
+import { describeActor, formatDurationMs, isUuid, previewJson, shortId } from './admin-insights';
 
 describe('admin insights helpers', () => {
 	it('shortens long identifiers and keeps short values intact', () => {
 		expect(shortId('12345678-1234-4234-8234-123456789012')).toBe('12345678…');
 		expect(shortId('abc')).toBe('abc');
 		expect(shortId(null)).toBe('—');
+		expect(isUuid('12345678-1234-4234-8234-123456789012')).toBe(true);
+		expect(isUuid('not-a-uuid')).toBe(false);
 	});
 
 	it('previews audit payloads on one line', () => {

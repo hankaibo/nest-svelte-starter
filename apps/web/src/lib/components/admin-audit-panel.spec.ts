@@ -8,5 +8,6 @@ describe('AdminAuditPanel', () => {
 		expect(body).toContain('审计日志');
 		expect(body).toContain('Outbox 事件');
 		expect(body).toContain('按动作筛选');
+		expect(body).toContain('租户 ID（UUID）');
 	});
 });

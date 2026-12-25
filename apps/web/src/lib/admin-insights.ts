@@ -1,3 +1,10 @@
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Validates a full UUID filter before sending it to endpoints that enforce uuidSchema. */
+export function isUuid(value: string): boolean {
+	return UUID_PATTERN.test(value.trim());
+}
+
 /** Shortens UUIDs / long identifiers for dense admin tables. */
 export function shortId(value: string | null | undefined): string {
 	if (!value) return '—';

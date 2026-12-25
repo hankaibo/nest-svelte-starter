@@ -1,9 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/api/admin.js';
 	import { errorMessage } from '#lib/api/client.js';
 	import type { AdminFileRecord, AdminFileSummary } from '#lib/api/types.js';
-	import { shortId } from '#lib/admin-insights.js';
+	import { isUuid, shortId } from '#lib/admin-insights.js';
 	import { formatBytes, formatCount } from '#lib/entitlements.js';
 	import { formatDate } from '#lib/redirect.js';
 	import AdminEmptyState from '#lib/components/admin-empty-state.svelte';
@@ -14,6 +15,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -31,10 +33,16 @@
 
 	let searchInput = $state('');
 	let activeSearch = $state('');
+	let tenantInput = $state('');
+	let activeTenantId = $state('');
+	let purposeInput = $state('');
+	let activePurpose = $state('');
 	let statusFilter = $state<'' | 'active' | 'deleted'>('');
 	let visibilityFilter = $state<'' | 'private' | 'public'>('');
 
-	const hasActiveFilter = $derived(Boolean(activeSearch || statusFilter || visibilityFilter));
+	const hasActiveFilter = $derived(
+		Boolean(activeSearch || activeTenantId || activePurpose || statusFilter || visibilityFilter)
+	);
 
 	async function loadFiles(options: { silent?: boolean } = {}) {
 		if (options.silent) refreshing = true;
@@ -45,6 +53,8 @@
 				page: pageNumber,
 				limit: PAGE_SIZE,
 				search: activeSearch || undefined,
+				tenantId: activeTenantId || undefined,
+				purpose: activePurpose || undefined,
 				status: statusFilter || undefined,
 				visibility: visibilityFilter || undefined
 			});
@@ -62,14 +72,25 @@
 	}
 
 	function applyFilters() {
+		const tenantId = tenantInput.trim();
+		if (tenantId && !isUuid(tenantId)) {
+			toast.error('租户 ID 需为完整 UUID');
+			return;
+		}
 		pageNumber = 1;
 		activeSearch = searchInput.trim();
+		activeTenantId = tenantId;
+		activePurpose = purposeInput.trim();
 		void loadFiles();
 	}
 
 	function resetFilters() {
 		searchInput = '';
 		activeSearch = '';
+		tenantInput = '';
+		activeTenantId = '';
+		purposeInput = '';
+		activePurpose = '';
 		statusFilter = '';
 		visibilityFilter = '';
 		pageNumber = 1;
@@ -135,6 +156,18 @@
 				onSubmit={applyFilters}
 				onClear={resetFilters}
 			>
+				<Input
+					bind:value={tenantInput}
+					class="h-8 w-44 font-mono text-xs"
+					placeholder="租户 ID（UUID）"
+					aria-label="按租户 ID 筛选"
+				/>
+				<Input
+					bind:value={purposeInput}
+					class="h-8 w-32 text-xs"
+					placeholder="用途（purpose）"
+					aria-label="按用途筛选"
+				/>
 				<select
 					class="h-8 rounded-md border bg-background px-2 text-xs"
 					aria-label="文件状态"

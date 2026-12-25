@@ -249,6 +249,28 @@ describe('adminApi', () => {
 		);
 	});
 
+	it('reads the tenant Apple subscription chain', async () => {
+		const id = '11111111-1111-4111-8111-111111111111';
+		const view = {
+			plan: 'pro',
+			planSource: 'apple_iap',
+			subscription: null,
+			subscriptions: []
+		};
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(new Response(JSON.stringify(view), { status: 200 }))
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		const result = await adminApi.getTenantSubscription(id);
+
+		expect(result.planSource).toBe('apple_iap');
+		expect(fetchMock).toHaveBeenCalledWith(
+			`/api/v1/admin/tenants/${id}/subscription`,
+			expect.anything()
+		);
+	});
+
 	it('lists and sets user status', async () => {
 		const user: AdminTenantUser = {
 			id: '22222222-2222-4222-8222-222222222222',

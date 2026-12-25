@@ -17,6 +17,8 @@ export const LIMIT_FIELDS: readonly LimitField[] = [
 export interface OverrideDraft {
 	value: string;
 	note: string;
+	/** Value for a `datetime-local` input; empty means no expiry. */
+	expiresAt: string;
 }
 
 export type OverrideDrafts = Record<PlanLimitKey, OverrideDraft>;
@@ -45,18 +47,34 @@ export function formatLimit(field: LimitField, value: number | null): string {
 
 export function emptyOverrideDrafts(): OverrideDrafts {
 	return {
-		storageBytes: { value: '', note: '' },
-		aiMonthlyTokens: { value: '', note: '' },
-		aiMonthlyCalls: { value: '', note: '' },
-		storesMax: { value: '', note: '' },
-		membersMax: { value: '', note: '' }
+		storageBytes: { value: '', note: '', expiresAt: '' },
+		aiMonthlyTokens: { value: '', note: '', expiresAt: '' },
+		aiMonthlyCalls: { value: '', note: '', expiresAt: '' },
+		storesMax: { value: '', note: '', expiresAt: '' },
+		membersMax: { value: '', note: '', expiresAt: '' }
 	};
+}
+
+function pad2(value: number): string {
+	return String(value).padStart(2, '0');
+}
+
+/** Converts an ISO timestamp into the local `datetime-local` input format. */
+export function toDateTimeLocalValue(iso: string | null): string {
+	if (!iso) return '';
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime())) return '';
+	return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
 }
 
 export function draftsFromOverrides(overrides: readonly TenantQuotaOverride[]): OverrideDrafts {
 	const drafts = emptyOverrideDrafts();
 	for (const override of overrides) {
-		drafts[override.key] = { value: String(override.value), note: override.note ?? '' };
+		drafts[override.key] = {
+			value: String(override.value),
+			note: override.note ?? '',
+			expiresAt: toDateTimeLocalValue(override.expiresAt)
+		};
 	}
 	return drafts;
 }
@@ -66,12 +84,9 @@ export type OverrideBuildResult =
 
 /**
  * Turns the five per-limit inputs into the PUT body. Blank value = no override for that key;
- * an existing override's `expiresAt` is preserved so editing a value does not silently clear it.
+ * expiry is edited as local `datetime-local` text and sent as an ISO timestamp (blank = no expiry).
  */
-export function buildOverrideInputs(
-	drafts: OverrideDrafts,
-	existing: readonly TenantQuotaOverride[]
-): OverrideBuildResult {
+export function buildOverrideInputs(drafts: OverrideDrafts): OverrideBuildResult {
 	const overrides: QuotaOverrideInput[] = [];
 	for (const field of LIMIT_FIELDS) {
 		const raw = drafts[field.key].value.trim();
@@ -83,8 +98,16 @@ export function buildOverrideInputs(
 		if (!Number.isSafeInteger(value)) {
 			return { ok: false, message: `${field.label} 超出可表示范围` };
 		}
+		const expiresRaw = drafts[field.key].expiresAt.trim();
+		let expiresAt: string | null = null;
+		if (expiresRaw) {
+			const parsed = new Date(expiresRaw);
+			if (Number.isNaN(parsed.getTime())) {
+				return { ok: false, message: `${field.label}的过期时间格式不正确` };
+			}
+			expiresAt = parsed.toISOString();
+		}
 		const note = drafts[field.key].note.trim();
-		const expiresAt = existing.find((item) => item.key === field.key)?.expiresAt ?? null;
 		overrides.push({
 			key: field.key,
 			value,

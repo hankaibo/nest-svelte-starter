@@ -5,7 +5,8 @@ import {
 	emptyOverrideDrafts,
 	formatBytes,
 	formatLimit,
-	LIMIT_FIELDS
+	LIMIT_FIELDS,
+	toDateTimeLocalValue
 } from './entitlements';
 
 describe('entitlement formatting', () => {
@@ -37,17 +38,21 @@ describe('override drafts', () => {
 		}
 	];
 
-	it('hydrates drafts from existing overrides', () => {
+	it('hydrates drafts from existing overrides, including local expiry text', () => {
 		const drafts = draftsFromOverrides(existing);
-		expect(drafts.storageBytes).toEqual({ value: '1000', note: 'beta' });
-		expect(drafts.storesMax).toEqual({ value: '', note: '' });
+		expect(drafts.storageBytes).toEqual({
+			value: '1000',
+			note: 'beta',
+			expiresAt: toDateTimeLocalValue(existing[0].expiresAt)
+		});
+		expect(drafts.storesMax).toEqual({ value: '', note: '', expiresAt: '' });
 	});
 
-	it('builds overrides only for non-empty inputs and preserves expiry', () => {
-		const drafts = emptyOverrideDrafts();
-		drafts.storageBytes = { value: ' 2048 ', note: ' raise ' };
-		drafts.storesMax = { value: '9', note: '' };
-		const result = buildOverrideInputs(drafts, existing);
+	it('builds overrides only for non-empty inputs and keeps expiry', () => {
+		const drafts = draftsFromOverrides(existing);
+		drafts.storageBytes = { ...drafts.storageBytes, value: ' 2048 ', note: ' raise ' };
+		drafts.storesMax = { value: '9', note: '', expiresAt: '' };
+		const result = buildOverrideInputs(drafts);
 		expect(result).toEqual({
 			ok: true,
 			overrides: [
@@ -55,28 +60,58 @@ describe('override drafts', () => {
 					key: 'storageBytes',
 					value: 2048,
 					note: 'raise',
-					expiresAt: '2027-01-01T00:00:00.000Z'
+					expiresAt: existing[0].expiresAt
 				},
 				{ key: 'storesMax', value: 9 }
 			]
 		});
 	});
 
+	it('sends a newly edited local expiry as an ISO timestamp', () => {
+		const drafts = emptyOverrideDrafts();
+		drafts.aiMonthlyCalls = { value: '50', note: '', expiresAt: '2027-06-30T12:00' };
+		const result = buildOverrideInputs(drafts);
+		expect(result).toEqual({
+			ok: true,
+			overrides: [
+				{
+					key: 'aiMonthlyCalls',
+					value: 50,
+					expiresAt: new Date('2027-06-30T12:00').toISOString()
+				}
+			]
+		});
+	});
+
+	it('allows clearing an existing expiry', () => {
+		const drafts = draftsFromOverrides(existing);
+		drafts.storageBytes = { ...drafts.storageBytes, expiresAt: '' };
+		expect(buildOverrideInputs(drafts)).toEqual({
+			ok: true,
+			overrides: [{ key: 'storageBytes', value: 1000, note: 'beta' }]
+		});
+	});
+
 	it('returns an empty list when every draft is blank (clears overrides)', () => {
-		expect(buildOverrideInputs(emptyOverrideDrafts(), existing)).toEqual({
+		expect(buildOverrideInputs(emptyOverrideDrafts())).toEqual({
 			ok: true,
 			overrides: []
 		});
 	});
 
-	it('rejects negative or non-integer values', () => {
+	it('rejects negative, non-integer values or invalid expiry text', () => {
 		const drafts = emptyOverrideDrafts();
-		drafts.aiMonthlyTokens = { value: '-1', note: '' };
-		expect(buildOverrideInputs(drafts, [])).toEqual({
+		drafts.aiMonthlyTokens = { value: '-1', note: '', expiresAt: '' };
+		expect(buildOverrideInputs(drafts)).toEqual({
 			ok: false,
 			message: '每月 AI Token 必须是非负整数'
 		});
-		drafts.aiMonthlyTokens = { value: '1.5', note: '' };
-		expect(buildOverrideInputs(drafts, []).ok).toBe(false);
+		drafts.aiMonthlyTokens = { value: '1.5', note: '', expiresAt: '' };
+		expect(buildOverrideInputs(drafts).ok).toBe(false);
+		drafts.aiMonthlyTokens = { value: '100', note: '', expiresAt: 'not-a-date' };
+		expect(buildOverrideInputs(drafts)).toEqual({
+			ok: false,
+			message: '每月 AI Token的过期时间格式不正确'
+		});
 	});
 });
