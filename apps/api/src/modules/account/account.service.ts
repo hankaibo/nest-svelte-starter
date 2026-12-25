@@ -187,10 +187,12 @@ export class AccountService {
    * - Shared tenant where caller is the last active owner but other active members remain:
    *   409 `TENANT_TRANSFER_REQUIRED` (promote another owner first); nothing is changed.
    * - Avatar object is removed via `user.objects.deleted`; refresh tokens are revoked.
-   * - Sign in with Apple revocation is best effort and must never block deletion: `invalid_grant`
-   *   means the grant is already gone, and transient Apple failures (timeout/5xx/429/network) are
-   *   queued to the outbox with the credential encrypted, then retried asynchronously. A missing
-   *   authorization code is logged and deletion proceeds.
+   * - Sign in with Apple revocation is best effort and must never block deletion. On the revoke
+   *   endpoint `invalid_grant` means the grant is already gone; `invalid_grant` from the token
+   *   exchange only means the authorization code is invalid/expired, so it is logged as a
+   *   permanent failure rather than treated as revoked. Transient Apple failures
+   *   (timeout/5xx/429/network) are queued to the outbox with the credential encrypted, then
+   *   retried asynchronously. A missing authorization code is logged and deletion proceeds.
    */
   async deleteAccount(userId: string, input: DeleteAccountInput): Promise<void> {
     const user = await this.repository.findUser(userId);
@@ -214,8 +216,8 @@ export class AccountService {
               `Apple token revocation temporarily failed for account ${userId}; queued for retry: ${error.message}`,
             );
           } else {
-            this.logger.warn(
-              `Apple token revocation failed for account ${userId}; deletion continues: ${
+            this.logger.error(
+              `Apple token revocation permanently failed for account ${userId}; deletion continues: ${
                 error instanceof Error ? error.message : 'unknown error'
               }`,
             );

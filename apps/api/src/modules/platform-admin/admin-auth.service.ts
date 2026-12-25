@@ -10,6 +10,7 @@ import { PasswordHasher } from '@nestjs/authentication';
 import type {
   AdminChangePasswordInput,
   AdminCreateInput,
+  AdminPlatformAuditEvent,
   AdminResetPasswordInput,
   AdminSignInInput,
   AdminToken,
@@ -107,6 +108,23 @@ export class AdminAuthService {
     return admins.map(toAdminUser);
   }
 
+  async listPlatformAuditEvents(actorId: string, limit: number): Promise<AdminPlatformAuditEvent[]> {
+    await this.requireSuperAdmin(actorId);
+    const rows = await this.repository.listAuditEvents(limit);
+    return rows.map((row) => ({
+      id: row.event.id,
+      actorAdminId: row.event.actorAdminId,
+      actorEmail: row.actorEmail,
+      actorDisplayName: row.actorDisplayName,
+      targetAdminId: row.event.targetAdminId,
+      targetEmail: row.targetEmail,
+      targetDisplayName: row.targetDisplayName,
+      action: row.event.action,
+      data: row.event.data,
+      createdAt: row.event.createdAt.toISOString(),
+    }));
+  }
+
   async createAdmin(actorId: string, input: AdminCreateInput): Promise<AdminUser> {
     await this.requireSuperAdmin(actorId);
     const passwordHash = await this.hasher.hash(input.password);
@@ -180,6 +198,9 @@ export class AdminAuthService {
 
   async resetPassword(actorId: string, targetId: string, input: AdminResetPasswordInput): Promise<AdminUser> {
     await this.requireSuperAdmin(actorId);
+    if (targetId === actorId) {
+      throw new BadRequestException('Cannot reset your own password; use change-password instead');
+    }
     const passwordHash = await this.hasher.hash(input.password);
     return this.repository.transaction(async (tx) => {
       const target = await this.repository.lockById(tx, targetId);

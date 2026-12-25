@@ -108,7 +108,7 @@ describe('AppleTokenRevoker', () => {
       configWith({ teamId: 'TEAM123456', keyId: 'KEY1234567', privateKeyPem: PRIVATE_PEM }),
     );
 
-  it('treats invalid_grant/invalid_token as already revoked instead of failing deletion', async () => {
+  it('does not treat invalid_grant from token exchange as already revoked', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn().mockResolvedValue(
@@ -119,32 +119,43 @@ describe('AppleTokenRevoker', () => {
       ),
     );
     try {
-      await expect(configured().revokeAuthorizationCode('expired-code')).resolves.toBe('already_revoked');
+      // An expired/consumed authorization code only proves the code is unusable; the grant may
+      // still exist, so this must be a permanent failure rather than a silent success.
+      await expect(configured().revokeAuthorizationCode('expired-code')).rejects.toBeInstanceOf(
+        AppleRevocationPermanentError,
+      );
+      await expect(
+        configured().retryRevokeCredential({ kind: 'authorization_code', value: 'expired-code' }),
+      ).rejects.toBeInstanceOf(AppleRevocationPermanentError);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
 
-    vi.stubGlobal(
-      'fetch',
-      vi
-        .fn()
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ refresh_token: 'apple-refresh' }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-        )
-        .mockResolvedValueOnce(
-          new Response(JSON.stringify({ error: 'invalid_token' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-          }),
-        ),
-    );
-    try {
-      await expect(configured().revokeAuthorizationCode('code')).resolves.toBe('already_revoked');
-    } finally {
-      vi.unstubAllGlobals();
+  it('treats invalid_grant/invalid_token from the revoke endpoint as already revoked', async () => {
+    for (const appleError of ['invalid_grant', 'invalid_token']) {
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({ refresh_token: 'apple-refresh' }), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+          .mockResolvedValueOnce(
+            new Response(JSON.stringify({ error: appleError }), {
+              status: 400,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          ),
+      );
+      try {
+        await expect(configured().revokeAuthorizationCode('code')).resolves.toBe('already_revoked');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     }
   });
 

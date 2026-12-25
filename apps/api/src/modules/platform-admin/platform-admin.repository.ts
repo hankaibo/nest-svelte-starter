@@ -1,5 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
 import {
@@ -20,6 +21,14 @@ export interface PlatformAuditEntry {
   targetAdminId: string;
   action: string;
   data?: Record<string, unknown>;
+}
+
+export interface PlatformAuditEventWithAdmins {
+  event: typeof platformAuditEvents.$inferSelect;
+  actorEmail: string;
+  actorDisplayName: string | null;
+  targetEmail: string;
+  targetDisplayName: string | null;
 }
 
 @Injectable()
@@ -151,5 +160,23 @@ export class PlatformAdminRepository {
       action: entry.action,
       data: entry.data ?? {},
     });
+  }
+
+  async listAuditEvents(limit: number): Promise<PlatformAuditEventWithAdmins[]> {
+    const actor = alias(platformAdmins, 'actor');
+    const target = alias(platformAdmins, 'target');
+    return this.db
+      .select({
+        event: platformAuditEvents,
+        actorEmail: actor.email,
+        actorDisplayName: actor.displayName,
+        targetEmail: target.email,
+        targetDisplayName: target.displayName,
+      })
+      .from(platformAuditEvents)
+      .innerJoin(actor, eq(actor.id, platformAuditEvents.actorAdminId))
+      .innerJoin(target, eq(target.id, platformAuditEvents.targetAdminId))
+      .orderBy(desc(platformAuditEvents.createdAt), desc(platformAuditEvents.id))
+      .limit(limit);
   }
 }

@@ -43,6 +43,9 @@ export class AppThrottlerGuard extends ThrottlerGuard {
       const identity = await this.adminJwtService.verify(token);
       const admin = await this.platformAdminRepository.findById(identity.id);
       if (admin && !admin.disabledAt && admin.tokenVersion === identity.tokenVersion) {
+        // Reuse the verified row in AdminAuthGuard so each admin request verifies and queries
+        // once instead of twice. Only guards can populate `request.admin`.
+        (req as { admin?: unknown }).admin = admin;
         return `admin:${admin.id}`;
       }
     } catch {

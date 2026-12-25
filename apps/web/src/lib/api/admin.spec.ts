@@ -216,6 +216,39 @@ describe('adminApi', () => {
 		expect(overrideInit.body).toBe(JSON.stringify(input));
 	});
 
+	it('lists platform audit events for the admin accounts panel', async () => {
+		const fetchMock = vi.fn(() =>
+			Promise.resolve(
+				new Response(
+					JSON.stringify([
+						{
+							id: '33333333-3333-4333-8333-333333333333',
+							actorAdminId: '11111111-1111-4111-8111-111111111111',
+							actorEmail: 'admin@example.com',
+							actorDisplayName: 'Admin',
+							targetAdminId: '22222222-2222-4222-8222-222222222222',
+							targetEmail: 'second@example.com',
+							targetDisplayName: null,
+							action: 'platform_admin.created',
+							data: { role: 'admin' },
+							createdAt: '2026-01-01T00:00:00.000Z'
+						}
+					]),
+					{ status: 200 }
+				)
+			)
+		);
+		vi.stubGlobal('fetch', fetchMock);
+
+		const events = await adminApi.listPlatformAuditEvents({ limit: 20 });
+
+		expect(events[0]?.action).toBe('platform_admin.created');
+		expect(fetchMock).toHaveBeenCalledWith(
+			'/api/v1/admin/admins/audit-events?limit=20',
+			expect.objectContaining({ method: 'GET' })
+		);
+	});
+
 	it('lists and sets user status', async () => {
 		const user: AdminTenantUser = {
 			id: '22222222-2222-4222-8222-222222222222',

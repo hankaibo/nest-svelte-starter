@@ -55,6 +55,23 @@ export const adminTokenSchema = z.object({
   user: adminUserSchema
 });
 
+export const adminPlatformAuditQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50)
+});
+
+export const adminPlatformAuditEventSchema = z.object({
+  id: uuidSchema,
+  actorAdminId: uuidSchema,
+  actorEmail: emailSchema,
+  actorDisplayName: z.string().nullable(),
+  targetAdminId: uuidSchema,
+  targetEmail: emailSchema,
+  targetDisplayName: z.string().nullable(),
+  action: z.string(),
+  data: z.record(z.string(), z.unknown()),
+  createdAt: z.string().datetime()
+});
+
 export type AdminSignInInput = z.infer<typeof adminSignInSchema>;
 export type AdminCreateInput = z.infer<typeof adminCreateSchema>;
 export type AdminStatusInput = z.infer<typeof adminStatusSchema>;
@@ -63,3 +80,5 @@ export type AdminChangePasswordInput = z.infer<typeof adminChangePasswordSchema>
 export type PlatformAdminRole = z.infer<typeof platformAdminRoleSchema>;
 export type AdminUser = z.infer<typeof adminUserSchema>;
 export type AdminToken = z.infer<typeof adminTokenSchema>;
+export type AdminPlatformAuditQuery = z.infer<typeof adminPlatformAuditQuerySchema>;
+export type AdminPlatformAuditEvent = z.infer<typeof adminPlatformAuditEventSchema>;

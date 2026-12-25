@@ -5,7 +5,7 @@
 	import { adminApi } from '#lib/api/admin.js';
 	import { adminAuthApi } from '#lib/api/admin-auth.js';
 	import { errorMessage } from '#lib/api/client.js';
-	import type { AdminUser } from '#lib/api/types.js';
+	import type { AdminPlatformAuditEvent, AdminUser } from '#lib/api/types.js';
 	import AdminErrorState from '#lib/components/admin-error-state.svelte';
 	import AdminPanelHeader from '#lib/components/admin-panel-header.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -31,7 +31,23 @@
 	let resetDrafts = $state<Record<string, string>>({});
 	let busyId = $state<string | null>(null);
 
+	let auditEvents = $state<AdminPlatformAuditEvent[]>([]);
+	let auditLoading = $state(false);
+	let auditError = $state('');
+
 	const isSuperadmin = $derived(auth.user?.role === 'superadmin');
+
+	const auditActionLabels: Record<string, string> = {
+		'platform_admin.created': '创建管理员',
+		'platform_admin.enabled': '启用管理员',
+		'platform_admin.disabled': '停用管理员',
+		'platform_admin.password_reset': '重置管理员密码',
+		'platform_admin.password_changed': '修改本人密码'
+	};
+
+	function adminLabel(admin: { email: string; displayName: string | null }): string {
+		return admin.displayName ? `${admin.displayName}（${admin.email}）` : admin.email;
+	}
 
 	async function loadAdmins() {
 		if (!isSuperadmin) {
@@ -49,8 +65,25 @@
 		}
 	}
 
+	async function loadAuditEvents() {
+		if (!isSuperadmin) {
+			auditEvents = [];
+			return;
+		}
+		auditLoading = true;
+		auditError = '';
+		try {
+			auditEvents = await adminApi.listPlatformAuditEvents({ limit: 20 });
+		} catch (error) {
+			auditError = errorMessage(error);
+		} finally {
+			auditLoading = false;
+		}
+	}
+
 	onMount(() => {
 		void loadAdmins();
+		void loadAuditEvents();
 	});
 
 	async function changeOwnPassword(event: SubmitEvent) {
@@ -65,6 +98,7 @@
 			auth.setUser(result.user);
 			currentPassword = '';
 			newPassword = '';
+			void loadAuditEvents();
 			toast.success('密码已修改，其他会话已失效');
 		} catch (error) {
 			toast.error(errorMessage(error));
@@ -91,6 +125,7 @@
 			createEmail = '';
 			createName = '';
 			createPassword = '';
+			void loadAuditEvents();
 			toast.success('管理员已创建（默认角色为普通管理员）');
 		} catch (error) {
 			toast.error(errorMessage(error));
@@ -104,6 +139,7 @@
 		try {
 			const updated = await adminApi.setAdminStatus(admin.id, { disabled: !admin.disabledAt });
 			admins = admins.map((item) => (item.id === updated.id ? updated : item));
+			void loadAuditEvents();
 			toast.success(updated.disabledAt ? '管理员已停用' : '管理员已启用');
 		} catch (error) {
 			toast.error(errorMessage(error));
@@ -113,9 +149,19 @@
 	}
 
 	async function resetPassword(admin: AdminUser) {
+		if (admin.id === auth.user?.id) {
+			toast.error('请在页面顶部使用“修改我的密码”');
+			return;
+		}
 		const password = (resetDrafts[admin.id] ?? '').trim();
 		if (password.length < 12) {
 			toast.error('重置密码至少 12 位（需含大小写、数字和符号）');
+			return;
+		}
+		if (
+			admin.role === 'superadmin' &&
+			!confirm(`确定要重置超级管理员 ${admin.email} 的密码吗？该账号的所有登录会话将立即失效。`)
+		) {
 			return;
 		}
 		busyId = admin.id;
@@ -123,6 +169,7 @@
 			const updated = await adminApi.resetAdminPassword(admin.id, { password });
 			admins = admins.map((item) => (item.id === updated.id ? updated : item));
 			resetDrafts = { ...resetDrafts, [admin.id]: '' };
+			void loadAuditEvents();
 			toast.success('密码已重置，该管理员的已有登录会话已失效');
 		} catch (error) {
 			toast.error(errorMessage(error));
@@ -135,7 +182,7 @@
 <div class="flex flex-col gap-6">
 	<AdminPanelHeader
 		title="管理员与密码"
-		description="修改当前管理员密码；超级管理员可创建、停用管理员并重置其密码。所有治理操作都会写入平台审计日志。"
+		description="修改当前管理员密码；超级管理员可创建、停用管理员并重置其密码。所有治理操作都会写入平台审计日志，并展示在下方最近记录中。"
 	>
 		{#snippet badge()}
 			<Badge variant="outline">{isSuperadmin ? '超级管理员' : '普通管理员'}</Badge>
@@ -279,20 +326,62 @@
 										type="password"
 										autocomplete="new-password"
 										class="h-8 max-w-xs"
-										placeholder="输入强密码以重置该管理员密码"
+										placeholder={admin.id === auth.user?.id
+											? '请使用上方“修改我的密码”'
+											: '输入强密码以重置该管理员密码'}
 										aria-label={`重置 ${admin.email} 的密码`}
+										disabled={admin.id === auth.user?.id}
 										bind:value={resetDrafts[admin.id]}
 									/>
 									<Button
 										type="button"
 										variant="outline"
 										size="sm"
-										disabled={busyId !== null}
+										disabled={busyId !== null || admin.id === auth.user?.id}
 										onclick={() => void resetPassword(admin)}
 									>
 										重置密码
 									</Button>
 								</div>
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</Card.Content>
+		</Card.Root>
+
+		<Card.Root>
+			<Card.Header>
+				<Card.Title>平台治理审计</Card.Title>
+				<Card.Description>最近 20 条平台管理员治理操作（仅超级管理员可见）。</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				{#if auditLoading}
+					<div class="flex flex-col gap-2">
+						<Skeleton class="h-12 w-full" />
+						<Skeleton class="h-12 w-full" />
+					</div>
+				{:else if auditError}
+					<AdminErrorState message={auditError} onRetry={() => void loadAuditEvents()} />
+				{:else if auditEvents.length === 0}
+					<p class="text-sm text-muted-foreground">暂无治理操作记录。</p>
+				{:else}
+					<ul class="flex flex-col divide-y">
+						{#each auditEvents as entry (entry.id)}
+							<li class="flex flex-col gap-1 py-3 first:pt-0 last:pb-0">
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<span class="text-sm font-medium">
+										{auditActionLabels[entry.action] ?? entry.action}
+									</span>
+									<span class="text-xs text-muted-foreground">
+										{new Date(entry.createdAt).toLocaleString('zh-CN')}
+									</span>
+								</div>
+								<p class="text-xs text-muted-foreground">
+									{adminLabel({ email: entry.actorEmail, displayName: entry.actorDisplayName })}
+									→
+									{adminLabel({ email: entry.targetEmail, displayName: entry.targetDisplayName })}
+								</p>
 							</li>
 						{/each}
 					</ul>

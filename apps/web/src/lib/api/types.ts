@@ -14,6 +14,8 @@ export type {
 	AdminFileSummary,
 	AdminOutboxDeadLetter,
 	AdminOutboxPendingMessage,
+	AdminPlatformAuditEvent,
+	AdminPlatformAuditQuery,
 	AdminQuery,
 	AdminSignInInput,
 	AdminTenantDetail,

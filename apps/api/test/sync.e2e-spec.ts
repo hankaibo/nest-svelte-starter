@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { AppleIdTokenVerifier } from '../src/modules/tenant-auth/apple-id-token.verifier.js';
+import { SyncRegistry } from '../src/modules/sync/sync.registry.js';
 
 const TABLES = [
   'public.audit_events',
@@ -581,5 +582,86 @@ describe('personal tenant and generic sync (e2e)', () => {
       (await pool.query('SELECT count(*)::int AS count FROM sample_items WHERE id = $1', [existing.rows[0].id]))
         .rows[0].count,
     ).toBe(1);
+  });
+
+  it('isolates deterministic database constraint errors while propagating transient database errors', async () => {
+    const owner = await signIn('apple-sync-db-errors');
+    const tenantId = await createTenant(owner.accessToken, 'Constraint Test');
+    const base = `/api/v1/tenants/${tenantId}`;
+    const auth = bearer(owner.accessToken);
+    const duplicateRecordId = randomUUID();
+    const transientRecordId = randomUUID();
+
+    app.get(SyncRegistry).register({
+      resource: 'test_constraint_item',
+      apply: (_conn, context) => {
+        if (context.recordId === duplicateRecordId) {
+          if (context.operation === 'delete') return Promise.resolve({ payload: null });
+          const cause = Object.assign(new Error('duplicate key value violates unique constraint'), {
+            code: '23505',
+            constraint: 'sample_items_pkey',
+            table: 'sample_items',
+          });
+          throw new Error('Failed query', { cause });
+        }
+        if (context.recordId === transientRecordId) {
+          const cause = Object.assign(new Error('could not serialize access'), { code: '40001' });
+          throw new Error('Failed query', { cause });
+        }
+        return Promise.resolve({ payload: context.payload ?? null });
+      },
+    });
+
+    const mixed = await http()
+      .post(`${base}/sync/push`)
+      .set(auth)
+      .send({
+        changes: [
+          {
+            idempotencyKey: 'db-constraint-1',
+            resource: 'test_constraint_item',
+            recordId: duplicateRecordId,
+            operation: 'upsert',
+            payload: { title: 'Duplicate' },
+          },
+          {
+            idempotencyKey: 'db-healthy-2',
+            resource: 'sample_item',
+            recordId: randomUUID(),
+            operation: 'upsert',
+            payload: { title: 'Applied despite constraint error' },
+          },
+        ],
+      });
+    expect(mixed.status).toBe(200);
+    expect(mixed.body.results[0]).toMatchObject({
+      idempotencyKey: 'db-constraint-1',
+      status: 'failed',
+      errorCode: 'SYNC_DUPLICATE_RECORD',
+      version: 0,
+      seq: null,
+    });
+    expect(mixed.body.results[0].errorMessage).not.toContain('sample_items_pkey');
+    expect(mixed.body.results[1]).toMatchObject({ status: 'applied' });
+    const healthy = await pool.query(
+      "SELECT count(*)::int AS count FROM sample_items WHERE title = 'Applied despite constraint error'",
+    );
+    expect(healthy.rows[0].count).toBe(1);
+
+    const transient = await http()
+      .post(`${base}/sync/push`)
+      .set(auth)
+      .send({
+        changes: [
+          {
+            idempotencyKey: 'db-transient-1',
+            resource: 'test_constraint_item',
+            recordId: transientRecordId,
+            operation: 'upsert',
+            payload: { title: 'Retry me' },
+          },
+        ],
+      });
+    expect(transient.status).toBe(500);
   });
 });

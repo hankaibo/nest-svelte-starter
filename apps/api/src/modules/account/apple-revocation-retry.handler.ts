@@ -5,12 +5,13 @@ import {
   APPLE_REVOCATION_RETRY_TOPIC,
   type AppleRevocationRetryPayload,
 } from './account.service.js';
-import { AppleTokenRevoker } from './apple-token.revoker.js';
+import { AppleRevocationPermanentError, AppleTokenRevoker } from './apple-token.revoker.js';
 
 /**
  * Retries Apple grant revocation after the account row is already gone. The credential is
- * encrypted in the outbox payload; an expired authorization code yields `invalid_grant`, which
- * counts as already revoked. Never logs the credential.
+ * encrypted in the outbox payload. A saved authorization code that is no longer exchangeable
+ * is a permanent failure (the grant state is unknown), so it is logged as an error instead of
+ * being retried to the dead-letter queue or reported as revoked. Never logs the credential.
  */
 @Injectable()
 export class AppleRevocationRetryHandler {
@@ -24,12 +25,22 @@ export class AppleRevocationRetryHandler {
   @OnOutboxMessage(APPLE_REVOCATION_RETRY_TOPIC, { consumer: 'apple-revocation-retry' })
   async onRetry(payload: AppleRevocationRetryPayload, context: OutboxHandlerContext): Promise<void> {
     const value = this.keyCipher.decrypt(payload.credentialCiphertext);
-    const outcome = await this.revoker.retryRevokeCredential({
-      kind: payload.credentialKind,
-      value,
-    });
-    this.logger.log(
-      `apple.revocation.retry handled (message=${context.message.id}, attempt=${context.attempt}): kind=${payload.credentialKind} outcome=${outcome}`,
-    );
+    try {
+      const outcome = await this.revoker.retryRevokeCredential({
+        kind: payload.credentialKind,
+        value,
+      });
+      this.logger.log(
+        `apple.revocation.retry handled (message=${context.message.id}, attempt=${context.attempt}): kind=${payload.credentialKind} outcome=${outcome}`,
+      );
+    } catch (error) {
+      if (error instanceof AppleRevocationPermanentError) {
+        this.logger.error(
+          `apple.revocation.retry permanently failed (message=${context.message.id}, kind=${payload.credentialKind}): ${error.message}`,
+        );
+        return;
+      }
+      throw error;
+    }
   }
 }

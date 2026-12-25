@@ -8,6 +8,8 @@ import type {
 	AdminUser,
 	AdminEventsOverview,
 	AdminFileQuery,
+	AdminPlatformAuditEvent,
+	AdminPlatformAuditQuery,
 	AdminFilesResponse,
 	AdminQuery,
 	AdminTenantDetail,
@@ -179,6 +181,12 @@ export const adminApi = {
 
 	listAdmins() {
 		return api<AdminUser[]>('/admin/admins');
+	},
+
+	listPlatformAuditEvents(params: Partial<AdminPlatformAuditQuery> = {}) {
+		const query = new URLSearchParams();
+		query.set('limit', String(params.limit ?? 50));
+		return api<AdminPlatformAuditEvent[]>(`/admin/admins/audit-events?${query.toString()}`);
 	},
 
 	createAdmin(input: AdminCreateInput) {

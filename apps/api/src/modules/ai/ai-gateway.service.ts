@@ -69,9 +69,11 @@ const addUsage = (acc: AiUsageAmounts, usage: { inputTokens: number; outputToken
 const DEFAULT_RESERVED_OUTPUT_TOKENS = 512;
 
 /**
- * Conservative upper-bound estimate of prompt-side tokens. `utf8Bytes / 2` assumes at most
- * ~2 bytes per token for BPE tokenizers (ASCII/code is ~3-4 bytes/token, CJK ~3 bytes/token),
- * so the pre-call reservation covers the input instead of only `maxOutputTokens`.
+ * Prompt-side token estimate for the pre-call reservation. `utf8Bytes / 2` matches typical
+ * UTF-8 BPE ratios (ASCII/code ~3-4 bytes/token, CJK ~3 bytes/token) but is not a strict upper
+ * bound when byte-fallback characters dominate. The reservation therefore reduces quota
+ * overshoot without guaranteeing a hard cap while calls are in flight; settlement reconciles
+ * the actual usage (and the stale-reservation job releases anything left pending).
  */
 export const estimateAiInputTokens = (
   options: Pick<

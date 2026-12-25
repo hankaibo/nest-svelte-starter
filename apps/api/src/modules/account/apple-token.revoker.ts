@@ -9,7 +9,12 @@ const APPLE_ISSUER = 'https://appleid.apple.com';
 const CLIENT_SECRET_TTL_SECONDS = 300;
 const APPLE_REQUEST_TIMEOUT_MS = 10_000;
 
-/** Errors from Apple that mean the grant/token is already gone, so revocation is complete. */
+/**
+ * Errors from Apple's revoke endpoint that mean the token is already gone, so revocation is
+ * complete. On the token-exchange endpoint `invalid_grant` has a different meaning (the
+ * authorization code is expired, already used or otherwise invalid) and must not be mistaken
+ * for proof that the grant was revoked.
+ */
 const ALREADY_REVOKED_ERRORS = new Set(['invalid_grant', 'invalid_token']);
 
 export interface AppleClientSecretInput {
@@ -81,10 +86,13 @@ const isTransientStatus = (status: number): boolean => status === 429 || status 
  * Sign in with Apple grant revocation on account deletion.
  *
  * The iOS client sends the short-lived `authorizationCode` from the Sign in with Apple sheet,
- * which we exchange for an Apple refresh token and revoke. `invalid_grant`/`invalid_token` mean
- * the grant is already gone and count as success. Transient failures carry the credential (an
- * already-exchanged refresh token when available, otherwise the authorization code) so the
- * account can be deleted immediately and revocation retried from the outbox.
+ * which we exchange for an Apple refresh token and revoke. On the revoke endpoint
+ * `invalid_grant`/`invalid_token` mean the token is already gone and count as success. On the
+ * exchange endpoint `invalid_grant` only means the code is invalid/expired/consumed; we cannot
+ * prove the grant is gone, so it is a permanent failure that is logged (and never reported as
+ * `already_revoked`). Transient failures carry the credential (an exchanged refresh token when
+ * available, otherwise the authorization code) so the account can be deleted immediately and
+ * revocation retried from the outbox.
  */
 @Injectable()
 export class AppleTokenRevoker {
@@ -117,6 +125,7 @@ export class AppleTokenRevoker {
         exchange,
         'token exchange',
         { kind: 'authorization_code', value: authorizationCode },
+        false,
       );
     }
     const refreshToken = typeof exchange.body.refresh_token === 'string' ? exchange.body.refresh_token : null;
@@ -133,8 +142,10 @@ export class AppleTokenRevoker {
   }
 
   /**
-   * Retries revocation using a credential previously saved by the outbox. An authorization code
-   * may already be expired; Apple then returns `invalid_grant`, which counts as done.
+   * Retries revocation using a credential previously saved by the outbox. If a saved
+   * authorization code can no longer be exchanged, Apple returns `invalid_grant`; that is a
+   * permanent failure (the grant state is unknown), not proof of revocation. The outbox handler
+   * logs it instead of treating the revocation as complete.
    */
   async retryRevokeCredential(credential: AppleRevocationRetryCredential): Promise<AppleRevocationOutcome> {
     if (!this.isConfigured()) return 'skipped';
@@ -175,6 +186,7 @@ export class AppleTokenRevoker {
       revocation,
       'token revocation',
       { kind: tokenTypeHint, value: token },
+      true,
     );
   }
 
@@ -182,9 +194,10 @@ export class AppleTokenRevoker {
     response: AppleFormResponse,
     stage: string,
     retryCredential: AppleRevocationRetryCredential,
+    alreadyRevokedIsSuccess: boolean,
   ): AppleRevocationOutcome {
     const appleError = typeof response.body.error === 'string' ? response.body.error : null;
-    if (appleError && ALREADY_REVOKED_ERRORS.has(appleError)) {
+    if (alreadyRevokedIsSuccess && appleError && ALREADY_REVOKED_ERRORS.has(appleError)) {
       return 'already_revoked';
     }
     if (isTransientStatus(response.status) || appleError === 'server_error' || appleError === 'temporarily_unavailable') {

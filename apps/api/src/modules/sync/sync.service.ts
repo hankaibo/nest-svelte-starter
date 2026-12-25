@@ -4,6 +4,7 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Logger,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import {
@@ -115,8 +116,67 @@ const describeClientError = (error: HttpException): { errorCode: string; errorMe
   return { errorCode, errorMessage: errorMessage || 'Sync change rejected' };
 };
 
+interface PgErrorDetails {
+  sqlState: string;
+  constraint: string | null;
+  table: string | null;
+}
+
+/** Extracts a PostgreSQL SQLSTATE, including Drizzle's `DrizzleQueryError` cause chain. */
+const extractPgError = (error: unknown): PgErrorDetails | null => {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth += 1) {
+    const record = current as { code?: unknown; constraint?: unknown; table?: unknown; cause?: unknown };
+    if (typeof record.code === 'string' && /^[0-9A-Z]{5}$/.test(record.code)) {
+      return {
+        sqlState: record.code,
+        constraint: typeof record.constraint === 'string' ? record.constraint : null,
+        table: typeof record.table === 'string' ? record.table : null,
+      };
+    }
+    current = record.cause;
+  }
+  return null;
+};
+
+/**
+ * SQLSTATE classes 22 (data exception) and 23 (integrity constraint violation) are
+ * deterministic for the same change: retrying an identical payload cannot succeed, so one
+ * bad record should come back as `failed` instead of failing the whole HTTP batch as a 500.
+ * Transient errors such as 40001/40P01 stay unclassified and propagate for a batch retry.
+ */
+const describeDeterministicDatabaseError = (
+  error: unknown,
+): { errorCode: string; errorMessage: string; details: PgErrorDetails } | null => {
+  const details = extractPgError(error);
+  if (!details) return null;
+  const { sqlState } = details;
+  if (!sqlState.startsWith('22') && !sqlState.startsWith('23')) return null;
+  if (sqlState === '23505') {
+    return {
+      errorCode: 'SYNC_DUPLICATE_RECORD',
+      errorMessage: 'Record conflicts with an existing record or unique value',
+      details,
+    };
+  }
+  if (sqlState === '23503') {
+    return {
+      errorCode: 'SYNC_RELATION_CONFLICT',
+      errorMessage: 'Record references a missing or still-referenced item',
+      details,
+    };
+  }
+  return {
+    errorCode: 'SYNC_CONSTRAINT_VIOLATION',
+    errorMessage: 'Record contains a value rejected by a data constraint',
+    details,
+  };
+};
+
 @Injectable()
 export class SyncService {
+  private readonly logger = new Logger(SyncService.name);
+
   constructor(
     @Inject(DRIZZLE) private readonly db: DrizzleDb,
     private readonly repository: SyncRepository,
@@ -296,6 +356,13 @@ export class SyncService {
       if (error instanceof HttpException && error.getStatus() < 500) {
         const { errorCode, errorMessage } = describeClientError(error);
         return failedResult(change, errorCode, errorMessage);
+      }
+      const deterministic = describeDeterministicDatabaseError(error);
+      if (deterministic) {
+        this.logger.warn(
+          `Sync change rejected by database constraint (tenant=${membership.tenantId}, resource=${change.resource}, recordId=${change.recordId}, sqlState=${deterministic.details.sqlState}, table=${deterministic.details.table ?? 'unknown'}, constraint=${deterministic.details.constraint ?? 'unknown'})`,
+        );
+        return failedResult(change, deterministic.errorCode, deterministic.errorMessage);
       }
       throw error;
     }

@@ -108,12 +108,17 @@ describe('platform admin management (e2e)', () => {
       ]),
     );
 
-    // The superadmin cannot disable themselves.
+    // The superadmin cannot disable or password-reset themselves through the governance API.
     const selfDisable = await http()
       .patch(`/api/v1/admin/admins/${adminId}/status`)
       .set(auth)
       .send({ disabled: true });
     expect(selfDisable.status).toBe(400);
+    const selfReset = await http()
+      .post(`/api/v1/admin/admins/${adminId}/reset-password`)
+      .set(auth)
+      .send({ password: 'Another-Strong-2026!' });
+    expect(selfReset.status).toBe(400);
 
     // Sign in as the second admin directly (bypassing the sign-in IP throttle for setup).
     const secondSession = await app
@@ -139,6 +144,8 @@ describe('platform admin management (e2e)', () => {
       .set(secondAuth)
       .send({ password: 'Another-Strong-2026!' });
     expect(forbiddenReset.status).toBe(403);
+    const forbiddenAudit = await http().get('/api/v1/admin/admins/audit-events').set(secondAuth);
+    expect(forbiddenAudit.status).toBe(403);
 
     // Disabling bumps tokenVersion, so the existing JWT is rejected immediately.
     const disabled = await http()
@@ -230,6 +237,29 @@ describe('platform admin management (e2e)', () => {
         (row) => row.action === 'platform_admin.created',
       )?.target_admin_id,
     ).toBe(secondId);
+
+    // Platform audit events are readable by superadmins with actor/target identities.
+    const auditResponse = await http()
+      .get('/api/v1/admin/admins/audit-events')
+      .set('Authorization', `Bearer ${changed.body.accessToken}`)
+      .query({ limit: 10 });
+    expect(auditResponse.status).toBe(200);
+    const auditEvents = auditResponse.body as {
+      action: string;
+      actorEmail: string;
+      targetEmail: string;
+    }[];
+    expect(auditEvents.map((event) => event.action)).toEqual(
+      expect.arrayContaining([
+        'platform_admin.created',
+        'platform_admin.password_reset',
+        'platform_admin.password_changed',
+      ]),
+    );
+    expect(auditEvents.every((event) => event.actorEmail === ADMIN_EMAIL)).toBe(true);
+    expect(auditEvents.find((event) => event.action === 'platform_admin.created')?.targetEmail).toBe(
+      secondEmail,
+    );
   });
 
   it('serializes concurrent mutual superadmin disables so at least one active superadmin remains', async () => {

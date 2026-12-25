@@ -1,11 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   adminCreateSchema,
+  adminPlatformAuditQuerySchema,
   adminResetPasswordSchema,
   adminStatusSchema,
   type AdminCreateInput,
+  type AdminPlatformAuditEvent,
+  type AdminPlatformAuditQuery,
   type AdminResetPasswordInput,
   type AdminStatusInput,
   type AdminUser,
@@ -29,6 +32,15 @@ export class AdminAccountsController {
   @ApiOperation({ summary: 'List platform admins (superadmin only)' })
   list(@AdminCurrentUser() actor: PlatformAdminRow): Promise<AdminUser[]> {
     return this.adminAuthService.listAdmins(actor.id);
+  }
+
+  @Get('audit-events')
+  @ApiOperation({ summary: 'List platform governance audit events (superadmin only)' })
+  listAuditEvents(
+    @AdminCurrentUser() actor: PlatformAdminRow,
+    @Query(zBody(adminPlatformAuditQuerySchema)) query: AdminPlatformAuditQuery,
+  ): Promise<AdminPlatformAuditEvent[]> {
+    return this.adminAuthService.listPlatformAuditEvents(actor.id, query.limit);
   }
 
   @Post()
