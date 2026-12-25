@@ -14,7 +14,7 @@
 | 校验/契约 | Zod（API 输入校验 + `packages/contracts` 共享契约） |
 | 事务性消息 | `@nestjs/outbox` + PostgreSQL outbox store（`schema: nest_outbox`） |
 | 存储 | 官方 `@nestjs/storage`：本地 `LocalDisk` / 阿里云 OSS（`S3Disk` S3 兼容）+ CDN |
-| 可观测性 | `nestjs-pino`（脱敏）、`/api/v1/health`（DB 异常返回 503）、Swagger `/docs`（非 prod/test） |
+| 可观测性 | `nestjs-pino`（脱敏）、`/api/v1/health`（DB 异常返回 503）、Swagger `/docs`（非 prod/test，请求体 schema 由共享 Zod 契约生成） |
 | 前端框架 | SvelteKit 3 · Svelte 5（全量 Runes）· Vite 8 |
 | UI | Tailwind CSS 4 · shadcn-svelte（nova 风格，组件已复制进仓库）· bits-ui · `@lucide/svelte` · `mode-watcher` · `svelte-sonner` |
 | 部署形态 | 前端 Cloudflare；后端单台阿里云 ECS + PM2 + PostgreSQL（单实例，无 Redis/无付费依赖） |
@@ -47,7 +47,7 @@ nest-svelte-starter/
 │   │   │   │   ├── sample/     # 示例资源：/sample-items + outbox + 导出贡献者 + 同步资源
 │   │   │   │   ├── files/      # 租户文件上传/签名 URL/配额/头像
 │   │   │   │   └── users/      # 用户仓储与 SessionUser 映射
-│   │   └── test/               # e2e 测试（11 个 *.e2e-spec.ts，清单与运行前提见下文「测试」）
+│   │   └── test/               # e2e 测试（13 个 *.e2e-spec.ts，含路由守卫覆盖与 OpenAPI 契约；清单与运行前提见下文「测试」）
 │   └── web/                      # SvelteKit 前端（默认 5173）
 │       └── src/
 │           ├── routes/
@@ -93,7 +93,7 @@ pnpm dev        # 同时启动 API（:3000）和 Web（:5173）
 | --- | --- |
 | <http://localhost:5173> | SvelteKit 前端（开发态 Vite 代理 `/api` 到 3000） |
 | <http://localhost:3000/api/v1> | REST API 基址 |
-| <http://localhost:3000/docs> | Swagger（非 production / test 环境启用） |
+| <http://localhost:3000/docs> | Swagger（非 production / test 环境启用；请求体 schema 直接取自 `packages/contracts` 的 Zod 契约） |
 | <http://localhost:3000/api/v1/health> | 健康检查（DB 不可用时返回 503） |
 
 ## 端点一览
@@ -299,7 +299,7 @@ iOS 端接入步骤（StoreKit 2）：
 - AI 网关（P3）：按 feature 路由到官方 `@nestjs/ai` 模型；租户本月 token/次数配额通过行锁预占保证并发不击穿，调用后按实际用量对账；每次调用写事件并累计 feature/租户合计计数器；供应商 Key 加密存储且只写不读；管理端可管理供应商与功能并测试连通性。
 - Web 管理台：登录（邮箱+密码 → `POST /admin/auth/sign-in`）→ 侧栏分区导航（`?tab=` 可刷新/回退）→「运营概览」（平台健康、租户/用户/活跃文件/Outbox 死信真实指标与快捷入口）→「租户与用户」（租户列表 + 独立详情卡片：成员、用量进度条、改套餐、配额覆写、启停；用户列表 + 详情卡片）→「AI 网关」（供应商、密钥轮换、测试、功能路由）→「文件存储」（容量摘要、跨租户文件筛选）→「审计与事件」（审计日志 + Outbox 概况）→「管理员与密码」（修改本人密码；superadmin 可创建/启停/重置其他管理员密码并查看平台治理审计最近记录）；管理能力通过 Bearer token 传递，不依赖 cookie。
 - 账号注销与导出（P4）：个人租户随账号删除并异步清理文件对象；共享租户按 owner 情况自动退成员或要求先转移（409）；refresh token 撤销；Apple 撤回失败不阻塞注销，临时失败经 outbox 异步重试（凭证加密存储）；导出含资料、身份、租户、用量、文件签名下载 URL 与业务数据 JSON。
-- Drizzle schema + SQL 迁移、seed，以及覆盖 11 个域的 e2e（`admin` / `admin-insights` / `tenant-auth` / `files` / `sample` / `members` / `entitlements` / `ai` / `account` / `billing` / `sync`），包含 superadmin 权限与平台治理审计、10 租户并发 owner 降级/对抗、文件配额 413 与 staging→final 直传及签名 URL 过期、AI 记账/预占对账/配额 403/Key 脱敏/并发计数、账号注销与 Apple 撤回重试、同步单条隔离/DB 约束错误转 `failed`/游标分页/版本冲突/墓碑用例。
+- Drizzle schema + SQL 迁移、seed，以及覆盖 13 个域的 e2e（`admin` / `admin-insights` / `tenant-auth` / `files` / `sample` / `members` / `entitlements` / `ai` / `account` / `billing` / `sync` / `route-guard-coverage` / `openapi-contract`），包含 superadmin 权限与平台治理审计、10 租户并发 owner 降级/对抗、全路由认证守卫覆盖与公开路由白名单、Swagger 请求体契约、文件配额 413 与 staging→final 直传及签名 URL 过期、AI 记账/预占对账/配额 403/Key 脱敏/并发计数、账号注销与 Apple 撤回重试、同步单条隔离/DB 约束错误转 `failed`/游标分页/版本冲突/墓碑用例。
 
 ## 常用脚本（根目录）
 
@@ -337,7 +337,7 @@ TEST_DATABASE_URL=postgres://<user>@localhost:5432/nest_svelte_starter_test pnpm
 > ⚠️ **e2e 会清空数据库**：各 e2e spec 启动前会执行 `migrate` 并对业务表执行 `TRUNCATE ... CASCADE`。`apps/api/test/setup-env.ts` 默认连接 `localhost:5432/nest_svelte_starter_test`，或用 `TEST_DATABASE_URL` 覆盖；防呆保护会**强制要求库名以 `_test` 结尾**（否则启动即报错退出）。**严禁把 `TEST_DATABASE_URL` 指向开发库或生产库**（如 `nest_svelte_starter_dev`）。
 
 - 首次跑测试前若改过 `packages/contracts`，先执行 `pnpm --filter @starter/contracts build`（其 `exports` 指向 `dist/`）。
-- API e2e 位于 `apps/api/test/*.e2e-spec.ts`（共 11 个：`admin`、`admin-insights`、`tenant-auth`、`files`、`sample`、`members`、`entitlements`、`ai`、`account`、`billing`、`sync`，配置 `fileParallelism: false` 串行执行）。tenant 域通过 stub Apple verifier 或直接用 `TokenService.issue()` 签发 token 绕过 SIWA 10 次/分钟限流；`files` 验证配额 413/直传 staging→final/签名 URL/重算；`billing` 用 `test/helpers/apple-test-jws.ts` 运行时通过 openssl 生成临时 Root→Intermediate→Leaf 证书链签发真实 ES256 JWS，测试根证书通过 `APPLE_ROOT_CA_PEM` 注入做钉扎验证，仓库不落任何测试私钥。
+- API e2e 位于 `apps/api/test/*.e2e-spec.ts`（共 13 个：`admin`、`admin-insights`、`tenant-auth`、`files`、`sample`、`members`、`entitlements`、`ai`、`account`、`billing`、`sync`、`route-guard-coverage`、`openapi-contract`，配置 `fileParallelism: false` 串行执行）。`route-guard-coverage` 用 `DiscoveryService` 扫描全部 Controller 方法，要求非公开路由命中预期认证/租户/管理员守卫，并显式维护公开路由白名单；`openapi-contract` 验证所有 `@Body` 路由在生成的 Swagger 文档中都有请求体 schema；tenant 域通过 stub Apple verifier 或直接用 `TokenService.issue()` 签发 token 绕过 SIWA 10 次/分钟限流；`files` 验证配额 413/直传 staging→final/签名 URL/重算；`billing` 用 `test/helpers/apple-test-jws.ts` 运行时通过 openssl 生成临时 Root→Intermediate→Leaf 证书链签发真实 ES256 JWS，测试根证书通过 `APPLE_ROOT_CA_PEM` 注入做钉扎验证，仓库不落任何测试私钥。
 - Web 单元测试位于 `apps/web/src/**/*.spec.ts`。
 
 ## CI

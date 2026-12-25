@@ -10,14 +10,17 @@ import {
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type {
-  AdminQuery,
-  AdminTenantDetail,
-  AdminUserDetail,
-  SetTenantStatusInput,
-  SetTenantUserStatusInput,
-  Tenant,
+import {
+  setTenantStatusSchema,
+  setTenantUserStatusSchema,
+  type AdminQuery,
+  type AdminTenantDetail,
+  type AdminUserDetail,
+  type SetTenantStatusInput,
+  type SetTenantUserStatusInput,
+  type Tenant,
 } from '@starter/contracts';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import { HealthService } from '@core/health/health.service.js';
 import { AdminAuthGuard } from '@modules/platform-admin/admin-auth.guard.js';
 import { AdminManagementService } from './admin-management.service.js';
@@ -58,6 +61,7 @@ export class AdminManagementController {
 
   @Patch('tenants/:id/status')
   @ApiOperation({ summary: 'Enable or disable a tenant (disabling revokes member refresh tokens)' })
+  @ApiZodBody(setTenantStatusSchema)
   setTenantStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body(setTenantStatusPipe) body: SetTenantStatusInput,
@@ -79,6 +83,7 @@ export class AdminManagementController {
 
   @Patch('users/:id/status')
   @ApiOperation({ summary: 'Enable or disable a tenant user (disabling revokes refresh tokens)' })
+  @ApiZodBody(setTenantUserStatusSchema)
   setUserStatus(
     @Param('id', ParseUUIDPipe) id: string,
     @Body(setTenantUserStatusPipe) body: SetTenantUserStatusInput,

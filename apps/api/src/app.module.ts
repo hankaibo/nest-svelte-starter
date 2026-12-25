@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
 import { OutboxModule, OutboxStorage } from '@nestjs/outbox';
@@ -12,6 +12,7 @@ import { LoggerModule } from 'nestjs-pino';
 import type { AppConfig } from '@core/config/app-config.type.js';
 import configuration from '@core/config/configuration.js';
 import { DatabaseModule, DRIZZLE } from '@core/database/database.module.js';
+import { HttpExceptionFilter } from '@core/filters/http-exception.filter.js';
 import { StorageModule } from '@core/storage/storage.module.js';
 import { AppThrottlerGuard } from '@core/throttling/app-throttler.guard.js';
 import { OutboxMaintenanceService } from '@core/outbox/outbox-maintenance.service.js';
@@ -127,6 +128,7 @@ import { TenantsModule } from '@modules/tenants/tenants.module.js';
     HealthModule,
   ],
   providers: [
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_GUARD, useClass: AppThrottlerGuard },
     OutboxMaintenanceService,
     {

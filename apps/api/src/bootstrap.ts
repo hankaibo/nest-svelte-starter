@@ -5,7 +5,6 @@ import helmet from 'helmet';
 import { Logger as PinoLoggerService } from 'nestjs-pino';
 
 import type { AppConfig } from '@core/config/app-config.type.js';
-import { HttpExceptionFilter } from '@core/filters/http-exception.filter.js';
 
 /** Wires the HTTP layer the same way in `main.ts` and in the e2e tests. */
 export function configureApp(app: INestApplication): INestApplication {
@@ -26,8 +25,6 @@ export function configureApp(app: INestApplication): INestApplication {
 
   app.setGlobalPrefix(apiPrefix);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
-
-  app.useGlobalFilters(new HttpExceptionFilter());
 
   // Cross-site request forgery checks for browser requests (Origin / Fetch Metadata).
   app.enableCsrfProtection({ trustedOrigins: webOrigins });

@@ -19,6 +19,7 @@ import {
   appleSyncInputSchema,
 } from '@starter/contracts';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import { AdminAuthGuard } from '@modules/platform-admin/admin-auth.guard.js';
 import { CurrentMembership, MinRole, type Membership } from '@modules/tenants/membership.js';
 import { TenantGuard } from '@modules/tenants/tenant.guard.js';
@@ -48,6 +49,7 @@ export class BillingController {
   @ApiOperation({
     summary: 'Verify a StoreKit 2 transaction JWS and apply its mapped plan to the tenant',
   })
+  @ApiZodBody(appleSyncInputSchema)
   sync(
     @CurrentMembership() membership: Membership,
     @Body(zBody(appleSyncInputSchema)) body: AppleSyncInput,
@@ -62,6 +64,7 @@ export class BillingController {
   @ApiOperation({
     summary: 'Restore an Apple subscription after iOS AppStore.sync() from its current-entitlement JWS',
   })
+  @ApiZodBody(appleRestoreInputSchema)
   restore(
     @CurrentMembership() membership: Membership,
     @Body(zBody(appleRestoreInputSchema)) body: AppleRestoreInput,
@@ -102,6 +105,7 @@ export class BillingWebhookController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60_000, limit: 300 } })
   @ApiOperation({ summary: 'App Store Server Notifications V2 callback (JWS verified, deduplicated)' })
+  @ApiZodBody(appleNotificationInputSchema)
   handleNotification(
     @Body(zBody(appleNotificationInputSchema)) body: AppleNotificationInput,
   ): Promise<AppleNotificationAck> {

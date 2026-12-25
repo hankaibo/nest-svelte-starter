@@ -15,7 +15,7 @@ import {
 import { AuthenticationGuard } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   createFileSchema,
   createFileUploadIntentSchema,
@@ -29,6 +29,7 @@ import {
   type FileUrl,
 } from '@starter/contracts';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody, zodMultipartBodySchema } from '@shared/zod-openapi.js';
 import { CurrentMembership, type Membership } from '@modules/tenants/membership.js';
 import { TenantGuard } from '@modules/tenants/tenant.guard.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
@@ -46,6 +47,7 @@ export class FilesController {
   @Post()
   @ApiOperation({ summary: 'Upload a tenant file (multipart: file, purpose, visibility) within the storage quota' })
   @ApiConsumes('multipart/form-data')
+  @ApiBody({ schema: zodMultipartBodySchema(createFileSchema) })
   @UseInterceptors(
     FileInterceptor('file', {
       limits: { fileSize: FILES_MAX_UPLOAD_BYTES, files: 1 },
@@ -63,6 +65,7 @@ export class FilesController {
   @ApiOperation({
     summary: 'Reserve storage quota and get a time-limited signed PUT URL for direct upload',
   })
+  @ApiZodBody(createFileUploadIntentSchema)
   createUploadIntent(
     @CurrentMembership() membership: Membership,
     @Body(zBody(createFileUploadIntentSchema)) body: CreateFileUploadIntentInput,

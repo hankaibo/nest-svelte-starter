@@ -24,6 +24,7 @@ import {
 } from '@starter/contracts';
 import { paginate } from '@shared/pagination.js';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
 import { CurrentMembership, type Membership } from '@modules/tenants/membership.js';
 import { TenantGuard } from '@modules/tenants/tenant.guard.js';
@@ -39,6 +40,7 @@ export class SampleController {
 
   @Post()
   @ApiOperation({ summary: 'Create a tenant-isolated sample item (emits sample.created via outbox)' })
+  @ApiZodBody(createSampleItemSchema)
   create(@CurrentMembership() membership: Membership, @Body(zBody(createSampleItemSchema)) dto: CreateSampleItemInput) {
     return this.sampleService.create(membership, dto);
   }
@@ -58,6 +60,7 @@ export class SampleController {
 
   @Patch(':id')
   @ApiOperation({ summary: 'Update a sample item in the current tenant' })
+  @ApiZodBody(updateSampleItemSchema)
   update(
     @CurrentMembership() membership: Membership,
     @Param('id', ParseUUIDPipe) id: string,

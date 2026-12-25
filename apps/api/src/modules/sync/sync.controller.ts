@@ -11,6 +11,7 @@ import {
   type SyncPushResponse,
 } from '@starter/contracts';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import { CurrentMembership, MinRole, type Membership } from '@modules/tenants/membership.js';
 import { TenantGuard } from '@modules/tenants/tenant.guard.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
@@ -40,6 +41,7 @@ export class SyncController {
   @ApiOperation({
     summary: 'Push local changes idempotently; optional baseVersion enables conflict responses',
   })
+  @ApiZodBody(syncPushSchema)
   push(
     @CurrentMembership() membership: Membership,
     @Body(zBody(syncPushSchema)) body: SyncPushInput,

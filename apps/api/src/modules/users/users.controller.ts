@@ -12,7 +12,7 @@ import { AuthenticationGuard, CurrentUser } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { uploadToDisk, type StoredUpload } from '@nestjs/storage';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { SessionUser } from '@modules/tenant-auth/tenant-auth.types.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
 import { AVATAR_ALLOWED_CONTENT_TYPES, AVATAR_MAX_SIZE } from '@modules/files/constants.js';
@@ -33,6 +33,14 @@ export class UsersController {
   @Post('me/avatar')
   @HttpCode(200)
   @ApiOperation({ summary: 'Upload or replace the current user avatar' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['file'],
+      properties: { file: { type: 'string', format: 'binary' } },
+    },
+  })
   @UseInterceptors(
     FileInterceptor('file', {
       storage: uploadToDisk({ contentTypes: AVATAR_ALLOWED_CONTENT_TYPES }),

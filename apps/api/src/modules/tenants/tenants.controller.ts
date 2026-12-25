@@ -20,6 +20,7 @@ import {
   type UpdateTenantInput,
 } from '@starter/contracts';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import type { SessionUser } from '@modules/tenant-auth/tenant-auth.types.js';
 import { CurrentMembership, MinRole, type Membership } from './membership.js';
 import { TenantGuard } from './tenant.guard.js';
@@ -44,6 +45,7 @@ export class TenantsController {
   @UseGuards(AuthenticationGuard, AuthorizationGuard)
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Create a tenant; the caller becomes its first owner' })
+  @ApiZodBody(createTenantSchema)
   create(
     @CurrentUser() user: SessionUser,
     @Body(zBody(createTenantSchema)) dto: CreateTenantInput,
@@ -64,6 +66,7 @@ export class TenantsController {
   @MinRole('owner')
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Rename a tenant (owner only)' })
+  @ApiZodBody(updateTenantSchema)
   rename(
     @CurrentMembership() membership: Membership,
     @Param('tenantId', ParseUUIDPipe) _tenantId: string,

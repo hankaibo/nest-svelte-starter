@@ -26,6 +26,7 @@ import { CurrentMembership, type Membership } from '@modules/tenants/membership.
 import { TenantGuard } from '@modules/tenants/tenant.guard.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import { AdminEntitlementsService } from './admin-entitlements.service.js';
 import { EntitlementService } from './entitlement.service.js';
 
@@ -65,6 +66,7 @@ export class AdminEntitlementsController {
 
   @Put('tenants/:id/plan')
   @ApiOperation({ summary: 'Change the tenant plan (downgrade keeps existing data)' })
+  @ApiZodBody(updateTenantPlanSchema)
   setPlan(
     @AdminCurrentUser() admin: PlatformAdminRow,
     @Param('id', ParseUUIDPipe) id: string,
@@ -75,6 +77,7 @@ export class AdminEntitlementsController {
 
   @Put('tenants/:id/quota-overrides')
   @ApiOperation({ summary: 'Replace the tenant quota overrides' })
+  @ApiZodBody(replaceQuotaOverridesSchema)
   replaceOverrides(
     @AdminCurrentUser() admin: PlatformAdminRow,
     @Param('id', ParseUUIDPipe) id: string,

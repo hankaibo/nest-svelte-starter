@@ -26,6 +26,7 @@ import {
   type UpsertAiFeatureInput,
 } from '@starter/contracts';
 import { zBody } from '@shared/zod-validation.pipe.js';
+import { ApiZodBody } from '@shared/zod-openapi.js';
 import { AdminAuthGuard } from '@modules/platform-admin/admin-auth.guard.js';
 import { AiAdminService } from './ai-admin.service.js';
 
@@ -45,12 +46,14 @@ export class AdminAiController {
 
   @Post('ai-providers')
   @ApiOperation({ summary: 'Create an AI provider; the API key is stored encrypted and never returned' })
+  @ApiZodBody(createAiProviderSchema)
   createProvider(@Body(zBody(createAiProviderSchema)) body: CreateAiProviderInput): Promise<AiProvider> {
     return this.aiAdminService.createProvider(body);
   }
 
   @Patch('ai-providers/:id')
   @ApiOperation({ summary: 'Update an AI provider; send apiKey to rotate the stored key' })
+  @ApiZodBody(updateAiProviderSchema)
   updateProvider(
     @Param('id', ParseUUIDPipe) id: string,
     @Body(zBody(updateAiProviderSchema)) body: UpdateAiProviderInput,
@@ -61,6 +64,7 @@ export class AdminAiController {
   @Post('ai-providers/:id/test')
   @HttpCode(200)
   @ApiOperation({ summary: 'Send one minimal request with the provider key to verify it works' })
+  @ApiZodBody(testAiProviderSchema)
   testProvider(
     @Param('id', ParseUUIDPipe) id: string,
     @Body(zBody(testAiProviderSchema)) body: TestAiProviderInput,
@@ -76,6 +80,7 @@ export class AdminAiController {
 
   @Put('ai-features/:code')
   @ApiOperation({ summary: 'Create or replace an AI feature; restart the API to load changed model/key settings' })
+  @ApiZodBody(upsertAiFeatureSchema)
   putFeature(
     @Param('code') code: string,
     @Body(zBody(upsertAiFeatureSchema)) body: UpsertAiFeatureInput,
