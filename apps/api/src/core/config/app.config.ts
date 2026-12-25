@@ -18,7 +18,16 @@ const portFromEnv = (fallback: number) =>
     if (typeof value === 'number') return value;
     if (typeof value === 'string') return Number.parseInt(value, 10);
     return value;
-  }, z.number().int().min(0).max(65535));
+  }, z.number().int().min(0).max(65535)); // 0 lets tests bind an ephemeral port
+
+/** Positive integer env parser for non-port settings (pool size, retention days). */
+const positiveIntFromEnv = (fallback: number, max = 100_000) =>
+  z.preprocess((value) => {
+    if (value === undefined || value === '' || value === null) return fallback;
+    if (typeof value === 'number') return value;
+    if (typeof value === 'string') return Number.parseInt(value, 10);
+    return value;
+  }, z.number().int().min(1).max(max));
 
 const secretSchema = (name: string) =>
   z
@@ -48,14 +57,14 @@ const stringList = (value: string | undefined): string[] =>
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   APP_NAME: z.string().trim().min(1).default('nest-svelte-starter'),
-  API_PORT: portFromEnv(4100).optional(),
-  PORT: portFromEnv(4100).optional(),
+  API_PORT: portFromEnv(3000).optional(),
+  PORT: portFromEnv(3000).optional(),
   API_PREFIX: z.string().trim().min(1).default('api'),
   APP_LOG_LEVEL: z.string().trim().optional(),
   WEB_ORIGINS: z.string().trim().optional(),
   TRUST_PROXY: booleanFromEnv,
   DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
-  DATABASE_MAX_CONNECTIONS: portFromEnv(10),
+  DATABASE_MAX_CONNECTIONS: positiveIntFromEnv(10, 1000),
   DATABASE_LOGGING: booleanFromEnv,
   AUTH_JWT_SECRET: secretSchema('AUTH_JWT_SECRET'),
   AUTH_JWT_ISSUER: z.string().trim().min(1).default('nest-svelte-starter'),
@@ -96,9 +105,9 @@ const envSchema = z.object({
   OSS_ENDPOINT: z.string().trim().optional(),
   OSS_CDN_BASE_URL: z.string().trim().optional(),
   OUTBOX_CLEANUP_ENABLED: booleanFromEnv,
-  OUTBOX_INBOX_RETENTION_DAYS: portFromEnv(14),
-  OUTBOX_DEAD_LETTER_RETENTION_DAYS: portFromEnv(30),
-  WEB_PORT: portFromEnv(5180).optional(),
+  OUTBOX_INBOX_RETENTION_DAYS: positiveIntFromEnv(14, 3650),
+  OUTBOX_DEAD_LETTER_RETENTION_DAYS: positiveIntFromEnv(30, 3650),
+  WEB_PORT: portFromEnv(5173).optional(),
 });
 
 const productPlanMapSchema = z.record(z.string().trim().min(1), z.string().trim().min(1));
@@ -334,8 +343,8 @@ function parseOrigin(value: string): string {
 
 export function loadAppConfig() {
   const env = validateEnv();
-  const port = env.API_PORT ?? env.PORT ?? 4100;
-  const webPort = env.WEB_PORT ?? 5180;
+  const port = env.API_PORT ?? env.PORT ?? 3000;
+  const webPort = env.WEB_PORT ?? 5173;
   const webOrigins = parseOrigins(env.WEB_ORIGINS, `http://localhost:${webPort}`);
   const publicBaseUrl =
     env.STORAGE_PUBLIC_BASE_URL?.replace(/\/$/, '') || `http://localhost:${port}/${env.API_PREFIX}/v1/files`;

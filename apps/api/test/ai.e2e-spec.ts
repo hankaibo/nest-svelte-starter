@@ -658,6 +658,52 @@ describe('AI gateway, provider admin and usage metering (e2e)', () => {
     expect(afterNotLoaded[5]).toMatchObject({ feature: 'later_feature', status: 'error', error_code: 'ai_configuration' });
   });
 
+  it('enforces monthly call quota atomically when requests arrive concurrently', async () => {
+    const owner = await signIn('apple-sub-ai-quota-race');
+    const tenantId = await createTenant(owner.accessToken, 'Danna AI Quota Race');
+    await setQuotaOverrides(tenantId, [{ key: 'aiMonthlyCalls', value: 3 }]);
+    fakeResponder = () => ({
+      text: 'limited',
+      usage: { inputTokens: 5, outputTokens: 3 },
+      delay: 10,
+    });
+
+    const settled = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, index) =>
+        gateway.run({
+          tenantId,
+          userId: owner.userId,
+          feature: 'receipt_parse',
+          prompt: `race ${index}`,
+          requestId: `race-${index}`,
+        }),
+      ),
+    );
+    const fulfilled = settled.filter((item) => item.status === 'fulfilled');
+    const rejected = settled.filter(
+      (item): item is PromiseRejectedResult => item.status === 'rejected',
+    );
+    expect(fulfilled).toHaveLength(3);
+    expect(rejected).toHaveLength(5);
+    for (const item of rejected) {
+      expect(item.reason).toBeInstanceOf(HttpException);
+      const exception = item.reason as HttpException;
+      expect(exception.getStatus()).toBe(403);
+      expect(exception.getResponse()).toMatchObject({
+        code: 'QUOTA_EXCEEDED',
+        resource: 'aiCalls',
+      });
+    }
+    expect(fake.calls).toHaveLength(3);
+    expect(await countersOf(tenantId)).toEqual([
+      expect.objectContaining({ feature: '*', calls: 3, input_tokens: 15, output_tokens: 9, total_tokens: 24 }),
+      expect.objectContaining({ feature: 'receipt_parse', calls: 3, input_tokens: 15, output_tokens: 9, total_tokens: 24 }),
+    ]);
+    const events = await eventsOf(tenantId);
+    expect(events.filter((event) => event.status === 'ok')).toHaveLength(3);
+    expect(events.filter((event) => event.status === 'quota_denied')).toHaveLength(5);
+  });
+
   it('records concurrent calls without losing counter increments', async () => {
     const owner = await signIn('apple-sub-ai-concurrent');
     const tenantId = await createTenant(owner.accessToken, 'Danna AI Concurrency');

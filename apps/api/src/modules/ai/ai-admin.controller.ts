@@ -10,6 +10,7 @@ import {
   Put,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   createAiProviderSchema,
@@ -31,6 +32,7 @@ import { AiAdminService } from './ai-admin.service.js';
 @ApiTags('admin-ai')
 @ApiBearerAuth()
 @UseGuards(AdminAuthGuard)
+@Throttle({ default: { ttl: 60_000, limit: 60 } })
 @Controller('admin')
 export class AdminAiController {
   constructor(private readonly aiAdminService: AiAdminService) {}

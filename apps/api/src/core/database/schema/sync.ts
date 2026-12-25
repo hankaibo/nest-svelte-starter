@@ -64,6 +64,8 @@ export const syncMutations = pgTable(
     resource: varchar('resource', { length: 60 }).notNull(),
     recordId: uuid('record_id').notNull(),
     operation: varchar('operation', { length: 10 }).notNull(),
+    /** SHA-256 over the request shape (resource/recordId/operation/baseVersion/payload). */
+    requestHash: varchar('request_hash', { length: 64 }),
     response: jsonb('response').$type<unknown>().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },

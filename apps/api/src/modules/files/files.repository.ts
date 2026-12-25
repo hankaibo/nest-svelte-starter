@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, isNull, sql, type SQL } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
 import {
@@ -7,6 +7,7 @@ import {
   files,
   tenants,
   tenantUsage,
+  users,
   type FileRow,
   type FileUploadIntentRow,
 } from '@core/database/schema/index.js';
@@ -189,6 +190,15 @@ export class FilesRepository {
       .where(and(eq(files.tenantId, tenantId), eq(files.id, id), eq(files.status, 'active')))
       .limit(1);
     return row ?? null;
+  }
+
+  async isActiveAvatarKey(key: string): Promise<boolean> {
+    const [row] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(and(eq(users.avatarKey, key), isNull(users.disabledAt)))
+      .limit(1);
+    return Boolean(row);
   }
 
   async findActivePublicByKey(key: string): Promise<FileRow | null> {

@@ -42,6 +42,9 @@ describe('iOS SaaS scaffold schema', () => {
       'passwordHash',
       'displayName',
       'disabledAt',
+      'failedLoginAttempts',
+      'lockedUntil',
+      'tokenVersion',
       'createdAt',
       'updatedAt',
     ]);
@@ -188,6 +191,7 @@ describe('iOS SaaS scaffold schema', () => {
     expect(Object.keys(getTableColumns(schema.syncChanges))).toContain('seq');
     expect(Object.keys(getTableColumns(schema.syncRecords))).toContain('version');
     expect(Object.keys(getTableColumns(schema.syncMutations))).toContain('idempotencyKey');
+    expect(Object.keys(getTableColumns(schema.syncMutations))).toContain('requestHash');
   });
 
   it('allows a user to belong to several tenants and unique Apple subjects', () => {

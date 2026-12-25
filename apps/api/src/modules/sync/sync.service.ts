@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   ConflictException,
   Inject,
@@ -23,6 +24,35 @@ import { SyncRepository } from './sync.repository.js';
 const MAX_BIGINT = 9223372036854775807n;
 
 const asOperation = (value: string): SyncOperation => (value === 'delete' ? 'delete' : 'upsert');
+
+const canonicalize = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const entry = (value as Record<string, unknown>)[key];
+      if (entry !== undefined) sorted[key] = canonicalize(entry);
+    }
+    return sorted;
+  }
+  return value;
+};
+
+/** Fingerprint of everything that defines one push change, used to detect idempotency-key reuse. */
+const hashSyncChange = (change: SyncPushInput['changes'][number]): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(
+        canonicalize({
+          resource: change.resource,
+          recordId: change.recordId,
+          operation: change.operation,
+          baseVersion: change.baseVersion ?? null,
+          payload: change.payload ?? null,
+        }),
+      ),
+    )
+    .digest('hex');
 
 @Injectable()
 export class SyncService {
@@ -74,20 +104,33 @@ export class SyncService {
     const results = await this.db.transaction(async (tx) => {
       const applied: SyncPushResult[] = [];
       for (const change of input.changes) {
+        const requestHash = hashSyncChange(change);
+        // Serialize concurrent retries of the same idempotency key so the second sees the cache.
+        await this.repository.lockKey(
+          tx,
+          `sync-idem:${membership.tenantId}:${change.idempotencyKey}`,
+        );
         const cached = await this.repository.findMutation(tx, membership.tenantId, change.idempotencyKey);
         if (cached) {
           if (
-            cached.resource !== change.resource ||
-            cached.recordId !== change.recordId ||
-            cached.operation !== change.operation
+            cached.response.resource !== change.resource ||
+            cached.response.recordId !== change.recordId ||
+            cached.response.operation !== change.operation ||
+            (cached.requestHash !== null && cached.requestHash !== requestHash)
           ) {
             throw new ConflictException('Idempotency key already used for a different change');
           }
-          applied.push(cached);
+          applied.push(cached.response);
           continue;
         }
 
         const handler = this.registry.require(change.resource);
+        await this.repository.lockRecord(
+          tx,
+          membership.tenantId,
+          change.resource,
+          change.recordId,
+        );
         const currentVersion = await this.repository.currentVersion(
           tx,
           membership.tenantId,
@@ -95,7 +138,13 @@ export class SyncService {
           change.recordId,
         );
 
-        if (change.baseVersion !== undefined && change.baseVersion !== currentVersion) {
+        // Missing baseVersion is only accepted for a new record (currentVersion === 0); overwriting
+        // an existing record requires an explicit baseVersion so lost updates are impossible.
+        const versionMismatch =
+          change.baseVersion !== undefined
+            ? change.baseVersion !== currentVersion
+            : currentVersion > 0;
+        if (versionMismatch) {
           const currentPayload = handler.read
             ? await handler.read(tx, membership.tenantId, change.recordId)
             : null;
@@ -115,6 +164,7 @@ export class SyncService {
             resource: change.resource,
             recordId: change.recordId,
             operation: change.operation,
+            requestHash,
             response: conflict,
           });
           applied.push(conflict);
@@ -156,6 +206,7 @@ export class SyncService {
           resource: change.resource,
           recordId: change.recordId,
           operation: change.operation,
+          requestHash,
           response: result,
         });
         applied.push(result);

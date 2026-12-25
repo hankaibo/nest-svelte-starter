@@ -181,16 +181,87 @@ export class AiRepository {
   }
 
   /**
-   * Adds one call's tokens/calls to both the feature row and the tenant total (`feature='*'`).
-   * A single atomic upsert keeps concurrent calls from losing counts.
+   * Locks the tenant's monthly total row, checks token/call quotas, then reserves one call and a
+   * token budget before the provider is invoked. All concurrent calls for a tenant serialize here,
+   * so N parallel requests can never all pass the same stale snapshot.
    */
-  async addUsageCounters(
+  async reserveCall(
+    conn: DbExecutor,
+    input: {
+      tenantId: string;
+      period: string;
+      reservedTokens: number;
+      maxTokens: number;
+      maxCalls: number;
+    },
+  ): Promise<{ deniedResource: 'aiTokens' | 'aiCalls' | null }> {
+    await conn
+      .insert(aiUsageCounters)
+      .values({
+        tenantId: input.tenantId,
+        period: input.period,
+        feature: '*',
+        calls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+      })
+      .onConflictDoNothing();
+
+    const [row] = await conn
+      .select({
+        calls: aiUsageCounters.calls,
+        totalTokens: aiUsageCounters.totalTokens,
+      })
+      .from(aiUsageCounters)
+      .where(
+        and(
+          eq(aiUsageCounters.tenantId, input.tenantId),
+          eq(aiUsageCounters.period, input.period),
+          eq(aiUsageCounters.feature, '*'),
+        ),
+      )
+      .limit(1)
+      .for('update');
+
+    const usedCalls = Number(row?.calls ?? 0);
+    const usedTokens = Number(row?.totalTokens ?? 0);
+    if (usedTokens >= input.maxTokens || usedTokens + input.reservedTokens > input.maxTokens) {
+      return { deniedResource: 'aiTokens' };
+    }
+    if (usedCalls + 1 > input.maxCalls) {
+      return { deniedResource: 'aiCalls' };
+    }
+
+    await conn
+      .update(aiUsageCounters)
+      .set({
+        calls: sql`${aiUsageCounters.calls} + 1`,
+        totalTokens: sql`${aiUsageCounters.totalTokens} + ${input.reservedTokens}`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(aiUsageCounters.tenantId, input.tenantId),
+          eq(aiUsageCounters.period, input.period),
+          eq(aiUsageCounters.feature, '*'),
+        ),
+      );
+    return { deniedResource: null };
+  }
+
+  /**
+   * Replaces a reservation with the actual call outcome: the feature row records this call's
+   * tokens, while the `'*'` row (call already counted at reservation time) swaps the reserved
+   * token budget for actual tokens. A negative delta is clamped at zero.
+   */
+  async reconcileReservedUsage(
     conn: DbExecutor,
     input: {
       tenantId: string;
       period: string;
       feature: string;
-      calls: number;
+      reservedTokens: number;
       inputTokens: number;
       outputTokens: number;
       totalTokens: number;
@@ -198,16 +269,30 @@ export class AiRepository {
   ): Promise<void> {
     await conn.execute(sql`
       INSERT INTO ai_usage_counters (tenant_id, period, feature, calls, input_tokens, output_tokens, total_tokens, updated_at)
-      VALUES
-        (${input.tenantId}::uuid, ${input.period}, ${input.feature}, ${input.calls}, ${input.inputTokens}, ${input.outputTokens}, ${input.totalTokens}, now()),
-        (${input.tenantId}::uuid, ${input.period}, '*', ${input.calls}, ${input.inputTokens}, ${input.outputTokens}, ${input.totalTokens}, now())
+      VALUES (${input.tenantId}::uuid, ${input.period}, ${input.feature}, 1, ${input.inputTokens}, ${input.outputTokens}, ${input.totalTokens}, now())
       ON CONFLICT (tenant_id, period, feature) DO UPDATE SET
-        calls = ai_usage_counters.calls + EXCLUDED.calls,
+        calls = ai_usage_counters.calls + 1,
         input_tokens = ai_usage_counters.input_tokens + EXCLUDED.input_tokens,
         output_tokens = ai_usage_counters.output_tokens + EXCLUDED.output_tokens,
         total_tokens = ai_usage_counters.total_tokens + EXCLUDED.total_tokens,
         updated_at = now()
     `);
+    const totalDelta = input.totalTokens - input.reservedTokens;
+    await conn
+      .update(aiUsageCounters)
+      .set({
+        inputTokens: sql`${aiUsageCounters.inputTokens} + ${input.inputTokens}`,
+        outputTokens: sql`${aiUsageCounters.outputTokens} + ${input.outputTokens}`,
+        totalTokens: sql`GREATEST(0, ${aiUsageCounters.totalTokens} + ${totalDelta})`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(aiUsageCounters.tenantId, input.tenantId),
+          eq(aiUsageCounters.period, input.period),
+          eq(aiUsageCounters.feature, '*'),
+        ),
+      );
   }
 
   async findMonthUsage(tenantId: string, period: string, conn: DbExecutor = this.db): Promise<MonthUsage> {

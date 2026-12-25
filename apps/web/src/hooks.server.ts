@@ -8,6 +8,9 @@ import { API_PROXY_TARGET } from '$app/env/private';
  * CSRF checks behave exactly as they do behind a reverse proxy.
  */
 const API_TARGET = API_PROXY_TARGET;
+const UPSTREAM_TIMEOUT_MS = 30_000;
+const MAX_PROXY_BODY_BYTES = 10 * 1024 * 1024;
+const ALLOWED_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
 const HOP_BY_HOP = new Set([
 	'connection',
@@ -23,9 +26,25 @@ const HOP_BY_HOP = new Set([
 	'accept-encoding'
 ]);
 
+const jsonError = (status: number, message: string, extraHeaders?: Record<string, string>) =>
+	new Response(JSON.stringify({ statusCode: status, message }), {
+		status,
+		headers: { 'content-type': 'application/json; charset=utf-8', ...extraHeaders }
+	});
+
 export const handle: Handle = async ({ event, resolve }) => {
 	if (!event.url.pathname.startsWith('/api/')) {
 		return resolve(event);
+	}
+
+	const method = event.request.method.toUpperCase();
+	if (!ALLOWED_METHODS.has(method)) {
+		return jsonError(405, 'Method not allowed', { allow: [...ALLOWED_METHODS].join(', ') });
+	}
+
+	const declaredLength = Number(event.request.headers.get('content-length') ?? '0');
+	if (Number.isFinite(declaredLength) && declaredLength > MAX_PROXY_BODY_BYTES) {
+		return jsonError(413, 'Request body too large');
 	}
 
 	const target = new URL(event.url.pathname + event.url.search, API_TARGET);
@@ -36,22 +55,27 @@ export const handle: Handle = async ({ event, resolve }) => {
 		}
 	});
 
-	const init: RequestInit = { method: event.request.method, headers, redirect: 'manual' };
-	if (event.request.method !== 'GET' && event.request.method !== 'HEAD') {
-		init.body = await event.request.arrayBuffer();
+	const init: RequestInit = { method, headers, redirect: 'manual' };
+	if (method !== 'GET' && method !== 'HEAD') {
+		const body = await event.request.arrayBuffer();
+		if (body.byteLength > MAX_PROXY_BODY_BYTES) {
+			return jsonError(413, 'Request body too large');
+		}
+		init.body = body;
 	}
 
+	const controller = new AbortController();
+	const timer = setTimeout(() => controller.abort(), UPSTREAM_TIMEOUT_MS);
 	let upstream: Response;
 	try {
-		upstream = await fetch(target, init);
-	} catch {
-		return new Response(
-			JSON.stringify({ statusCode: 502, message: 'API 服务不可用，请稍后再试' }),
-			{
-				status: 502,
-				headers: { 'content-type': 'application/json; charset=utf-8' }
-			}
-		);
+		upstream = await fetch(target, { ...init, signal: controller.signal });
+	} catch (error) {
+		if (error instanceof Error && error.name === 'AbortError') {
+			return jsonError(504, 'API 服务响应超时，请稍后再试');
+		}
+		return jsonError(502, 'API 服务不可用，请稍后再试');
+	} finally {
+		clearTimeout(timer);
 	}
 
 	const responseHeaders = new Headers();

@@ -7,8 +7,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig(({ mode }) => {
 	// The workspace shares one .env at the repo root.
 	const env = loadEnv(mode, '../../', '');
-	const apiTarget = env.API_PROXY_TARGET || 'http://localhost:4100';
-	const webPort = Number(env.WEB_PORT || 5180);
+	const apiTarget = env.API_PROXY_TARGET || 'http://localhost:3000';
+	const webPort = Number(env.WEB_PORT || 5173);
 
 	return {
 		envDir: '../../',

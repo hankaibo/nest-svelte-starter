@@ -1,6 +1,7 @@
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { config as loadEnv } from 'dotenv';
 import pg from 'pg';
 
@@ -20,7 +21,7 @@ export async function runMigrations(connectionString = process.env.DATABASE_URL)
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   runMigrations().catch((error) => {
     console.error(error);
     process.exit(1);

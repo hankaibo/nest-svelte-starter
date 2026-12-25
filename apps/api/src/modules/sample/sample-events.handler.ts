@@ -9,8 +9,9 @@ export class SampleEventsHandler {
 
   @OnOutboxMessage(SAMPLE_CREATED_TOPIC, { consumer: 'sample-audit-log' })
   onSampleCreated(payload: SampleCreatedPayload, context: OutboxHandlerContext): void {
+    // Do not log user-provided title/content: structured ids are enough for tracing.
     this.logger.log(
-      `sample.created handled (message=${context.message.id}, attempt=${context.attempt}): item=${payload.sampleItemId} tenant=${payload.tenantId} title="${payload.title}"`,
+      `sample.created handled (message=${context.message.id}, attempt=${context.attempt}): item=${payload.sampleItemId} tenant=${payload.tenantId}`,
     );
   }
 }

@@ -113,6 +113,20 @@ async function readObjectHead(disk: StorageDisk, key: string, bytes = 64): Promi
   return Buffer.concat(chunks).subarray(0, bytes);
 }
 
+/** Streams the whole object through SHA-256 so direct uploads get the same checksum as multipart. */
+async function hashObject(disk: StorageDisk, key: string): Promise<string> {
+  const download = await disk.get(key);
+  const hash = createHash('sha256');
+  try {
+    for await (const chunk of download.body) {
+      hash.update(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+  } finally {
+    download.body.destroy();
+  }
+  return hash.digest('hex');
+}
+
 @Injectable()
 export class FilesService {
   private readonly logger = new Logger(FilesService.name);
@@ -127,6 +141,11 @@ export class FilesService {
 
   publicUrl(key: string): string {
     return this.storage.disk().url(key);
+  }
+
+  /** Legacy flat avatar keys are only served while an active user still references them. */
+  async isActiveAvatarKey(key: string): Promise<boolean> {
+    return this.repository.isActiveAvatarKey(key);
   }
 
   /** Best-effort cleanup for avatars and failed uploads; the database is the source of truth. */
@@ -328,6 +347,7 @@ export class FilesService {
       );
     }
 
+    const sha256 = await hashObject(disk, intent.key);
     const limits = await this.entitlementService.getLimits(tenantId);
     const outcome = await this.db.transaction(async (tx) => {
       await this.repository.lockTenant(tx, tenantId);
@@ -358,7 +378,7 @@ export class FilesService {
         key: locked.key,
         sizeBytes: locked.sizeBytes,
         contentType: locked.contentType,
-        sha256: null,
+        sha256,
         purpose: locked.purpose,
         visibility: locked.visibility,
       });

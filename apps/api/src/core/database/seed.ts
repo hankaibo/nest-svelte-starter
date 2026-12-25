@@ -13,11 +13,29 @@ loadEnv({
 });
 
 const SEED_ADMIN_EMAIL = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase() || 'admin@example.com';
-const SEED_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD || 'password123';
+const SEED_ADMIN_PASSWORD = process.env.SEED_ADMIN_PASSWORD ?? '';
 const SEED_ADMIN_NAME = process.env.SEED_ADMIN_NAME?.trim() || 'Platform Admin';
 const SEED_TENANT_NAME = process.env.SEED_TENANT_NAME?.trim() || 'Demo Tenant';
 const SEED_TENANT_SLUG = process.env.SEED_TENANT_SLUG?.trim() || 'demo';
 const SEED_APPLE_SUBJECT = process.env.SEED_APPLE_SUBJECT?.trim() || 'dev-apple-subject';
+
+/** Mirrors the admin password policy in `@starter/contracts` without requiring a contracts build. */
+function assertSeedAdminPassword(password: string): void {
+  if (password.length < 12 || password.length > 128) {
+    throw new Error('SEED_ADMIN_PASSWORD must be 12-128 characters long');
+  }
+  if (
+    !/[a-z]/.test(password) ||
+    !/[A-Z]/.test(password) ||
+    !/[0-9]/.test(password) ||
+    !/[^A-Za-z0-9]/.test(password)
+  ) {
+    throw new Error('SEED_ADMIN_PASSWORD must include lowercase, uppercase, digit and symbol characters');
+  }
+  if (/^(password|change-me|changeme)/i.test(password)) {
+    throw new Error('SEED_ADMIN_PASSWORD must not be a placeholder or default password');
+  }
+}
 
 async function main() {
   const nodeEnv = process.env.NODE_ENV ?? 'development';
@@ -25,6 +43,10 @@ async function main() {
   if (nodeEnv === 'production' && !allowSeed) {
     throw new Error('Refusing to seed in production. Set ALLOW_SEED=true to override.');
   }
+  if (!SEED_ADMIN_PASSWORD) {
+    throw new Error('SEED_ADMIN_PASSWORD is required; set a strong password in .env before seeding.');
+  }
+  assertSeedAdminPassword(SEED_ADMIN_PASSWORD);
 
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_URL is required to run seed');
@@ -55,8 +77,8 @@ async function main() {
       .onConflictDoUpdate({
         target: schema.plans.code,
         set: {
-          name: sql.raw('excluded.name'),
-          limits: sql.raw('excluded.limits'),
+          name: sql`excluded.name`,
+          limits: sql`excluded.limits`,
           active: true,
           updatedAt: new Date(),
         },
@@ -127,7 +149,7 @@ async function main() {
     }
 
     console.log(
-      `[seed] done (admin login: ${SEED_ADMIN_EMAIL} / ${SEED_ADMIN_PASSWORD}; Apple subject: ${SEED_APPLE_SUBJECT})`,
+      `[seed] done (admin email: ${SEED_ADMIN_EMAIL}; password is not printed; Apple subject: ${SEED_APPLE_SUBJECT})`,
     );
   } finally {
     await pool.end();

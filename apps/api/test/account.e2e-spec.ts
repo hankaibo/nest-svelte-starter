@@ -11,6 +11,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
+import { AppleTokenRevoker } from '../src/modules/account/apple-token.revoker.js';
 import { AppleIdTokenVerifier } from '../src/modules/tenant-auth/apple-id-token.verifier.js';
 
 const TABLES = [
@@ -354,6 +355,45 @@ describe('account export and deletion (e2e)', () => {
     const tenants = await http().get('/api/v1/tenants').set(bearer(again.body.accessToken));
     expect(tenants.status).toBe(200);
     expect(tenants.body).toEqual([]);
+  });
+
+  it('requires and completes Apple revocation before deleting when revocation is configured', async () => {
+    const owner = await signIn('apple-sub-revocation');
+    const revoker = app.get(AppleTokenRevoker);
+    const configured = vi.spyOn(revoker, 'isConfigured').mockReturnValue(true);
+    const revoke = vi
+      .spyOn(revoker, 'revokeAuthorizationCode')
+      .mockRejectedValueOnce(new Error('apple unavailable'))
+      .mockResolvedValueOnce('revoked' as never);
+    const userStillExists = async () =>
+      (await pool.query('SELECT 1 FROM users WHERE id = $1', [owner.userId])).rowCount === 1;
+
+    try {
+      const missingCode = await http().delete('/api/v1/users/me').set(bearer(owner.accessToken));
+      expect(missingCode.status).toBe(422);
+      expect(missingCode.body).toMatchObject({ code: 'APPLE_AUTHORIZATION_CODE_REQUIRED' });
+      expect(await userStillExists()).toBe(true);
+
+      const failedRevoke = await http()
+        .delete('/api/v1/users/me')
+        .set(bearer(owner.accessToken))
+        .send({ authorizationCode: 'apple-code-1' });
+      expect(failedRevoke.status).toBe(502);
+      expect(failedRevoke.body).toMatchObject({ code: 'APPLE_REVOCATION_FAILED' });
+      expect(await userStillExists()).toBe(true);
+      expect(revoke).toHaveBeenCalledWith('apple-code-1');
+
+      const deleted = await http()
+        .delete('/api/v1/users/me')
+        .set(bearer(owner.accessToken))
+        .send({ authorizationCode: 'apple-code-2' });
+      expect(deleted.status).toBe(204);
+      expect(revoke).toHaveBeenCalledTimes(2);
+      expect(await userStillExists()).toBe(false);
+    } finally {
+      configured.mockRestore();
+      revoke.mockRestore();
+    }
   });
 
   it('lets a non-owner member leave a shared tenant while keeping the owner and tenant data intact', async () => {

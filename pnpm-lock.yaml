@@ -253,9 +253,6 @@ importers:
       pino:
         specifier: ^10.4.0
         version: 10.4.0
-      pino-pretty:
-        specifier: ^13.2.0
-        version: 13.2.0
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -293,6 +290,9 @@ importers:
       oxlint:
         specifier: ^1.99.0
         version: 1.99.0
+      pino-pretty:
+        specifier: ^13.2.0
+        version: 13.2.0
       prettier:
         specifier: ^3.10.3
         version: 3.10.3

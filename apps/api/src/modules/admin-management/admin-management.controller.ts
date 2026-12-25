@@ -8,6 +8,7 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type {
   AdminQuery,
@@ -29,6 +30,7 @@ import {
 @ApiTags('admin-management')
 @ApiBearerAuth()
 @UseGuards(AdminAuthGuard)
+@Throttle({ default: { ttl: 60_000, limit: 60 } })
 @Controller('admin')
 export class AdminManagementController {
   constructor(

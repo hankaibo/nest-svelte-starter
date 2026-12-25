@@ -4,14 +4,10 @@ import {
   type RefreshTokenRecord,
   type RefreshTokenStore,
 } from '@nestjs/authentication';
-import { and, eq, isNull, lte } from 'drizzle-orm';
+import { and, eq, isNull, lte, ne } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DrizzleDb } from '@core/database/database.js';
 import { refreshTokens } from '@core/database/schema/index.js';
-
-function withoutNulls<T extends Record<string, unknown>>(row: T): T {
-  return Object.fromEntries(Object.entries(row).filter(([, value]) => value !== null)) as T;
-}
 
 @Injectable()
 export class DrizzleRefreshTokenStore implements RefreshTokenStore {
@@ -25,8 +21,18 @@ export class DrizzleRefreshTokenStore implements RefreshTokenStore {
   async getRefreshToken(id: string): Promise<RefreshTokenRecord | undefined> {
     const [row] = await this.db.select().from(refreshTokens).where(eq(refreshTokens.id, id)).limit(1);
     if (!row) return undefined;
-    const { revoked: _revoked, ...token } = row;
-    return withoutNulls(token) as unknown as RefreshTokenRecord;
+    // Optional fields must come back absent (`undefined`), never `null` (see RefreshTokenStore).
+    const record: RefreshTokenRecord = {
+      id: row.id,
+      familyId: row.familyId,
+      userId: row.userId,
+      createdAt: row.createdAt,
+      expiresAt: row.expiresAt,
+      familyExpiresAt: row.familyExpiresAt,
+      ...(row.usedAt ? { usedAt: row.usedAt } : {}),
+      ...(row.claims ? { claims: row.claims as Record<string, unknown> } : {}),
+    };
+    return record;
   }
 
   async saveRefreshToken(record: RefreshTokenRecord): Promise<void> {
@@ -41,7 +47,9 @@ export class DrizzleRefreshTokenStore implements RefreshTokenStore {
       claims: (record.claims ?? null) as any,
       revoked: false,
     });
-    await this.db.delete(refreshTokens).where(lte(refreshTokens.familyExpiresAt, record.createdAt));
+    await this.db
+      .delete(refreshTokens)
+      .where(and(lte(refreshTokens.familyExpiresAt, record.createdAt), ne(refreshTokens.id, record.id)));
   }
 
   async markRefreshTokenUsed(id: string, at: Date): Promise<boolean> {

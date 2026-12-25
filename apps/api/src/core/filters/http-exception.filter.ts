@@ -31,6 +31,8 @@ interface ErrorBody {
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
 
+  constructor(private readonly nodeEnv: string = process.env.NODE_ENV ?? 'development') {}
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -65,11 +67,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
       }
     }
 
-    const isProd = process.env.NODE_ENV === 'production';
+    const isProd = this.nodeEnv === 'production';
+    const effectiveMessage =
+      !isProd && !isHttp && exception instanceof Error && exception.message
+        ? exception.message
+        : message;
 
     const body: ErrorBody = {
       statusCode: status,
-      message: isProd && !isHttp ? 'Internal server error' : message,
+      message: isProd && !isHttp ? 'Internal server error' : effectiveMessage,
       ...(errors ? { errors } : {}),
       ...(code ? { code } : {}),
       ...(resource ? { resource } : {}),

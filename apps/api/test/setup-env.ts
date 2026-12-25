@@ -11,7 +11,7 @@ process.env.APP_NAME = 'nest-svelte-starter-test';
 process.env.API_PORT = '0';
 process.env.API_PREFIX = 'api';
 process.env.APP_LOG_LEVEL = 'silent';
-process.env.WEB_ORIGINS = 'http://localhost:5180, https://admin.mypandora.test/';
+process.env.WEB_ORIGINS = 'http://localhost:5173, https://admin.mypandora.test/';
 process.env.DATABASE_LOGGING = 'false';
 process.env.AUTH_JWT_SECRET = 'e2e-tenant-secret-that-is-longer-than-32-bytes!!';
 process.env.AUTH_JWT_ISSUER = 'nest-svelte-starter';
@@ -31,7 +31,7 @@ process.env.APPLE_PRODUCT_PLAN_MAP = JSON.stringify({
 });
 process.env.BILLING_RECONCILIATION_ENABLED = 'false';
 process.env.STORAGE_LOCAL_DIR = mkdtempSync(join(tmpdir(), 'starter-uploads-'));
-process.env.STORAGE_PUBLIC_BASE_URL = 'http://localhost:4100/api/v1/files';
+process.env.STORAGE_PUBLIC_BASE_URL = 'http://localhost:3000/api/v1/files';
 process.env.FILE_SIGNING_SECRET = 'e2e-file-signing-secret-that-is-longer-than-32-bytes';
 // 32 bytes of 0x07, base64: deterministic AES key for e2e API-key encryption tests.
 process.env.AI_KEY_ENCRYPTION_SECRET = Buffer.alloc(32, 7).toString('base64');

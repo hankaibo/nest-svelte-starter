@@ -24,23 +24,47 @@ export interface AppendSyncChangeResult {
   seq: bigint;
 }
 
+export interface CachedMutation {
+  response: SyncPushResult;
+  requestHash: string | null;
+}
+
+/** Stable advisory-lock key so sync pushes and REST writes serialize per record. */
+const recordLockKey = (tenantId: string, resource: string, recordId: string): string =>
+  `sync-record:${tenantId}:${resource}:${recordId}`;
+
 @Injectable()
 export class SyncRepository {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
+
+  /** Serializes access to one logical sync key inside the current transaction. */
+  async lockKey(conn: DbExecutor, key: string): Promise<void> {
+    await conn.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${key}))`);
+  }
+
+  async lockRecord(
+    conn: DbExecutor,
+    tenantId: string,
+    resource: string,
+    recordId: string,
+  ): Promise<void> {
+    await this.lockKey(conn, recordLockKey(tenantId, resource, recordId));
+  }
 
   async findMutation(
     conn: DbExecutor,
     tenantId: string,
     idempotencyKey: string,
-  ): Promise<SyncPushResult | null> {
+  ): Promise<CachedMutation | null> {
     const [row] = await conn
-      .select({ response: syncMutations.response })
+      .select({ response: syncMutations.response, requestHash: syncMutations.requestHash })
       .from(syncMutations)
       .where(
         and(eq(syncMutations.tenantId, tenantId), eq(syncMutations.idempotencyKey, idempotencyKey)),
       )
       .limit(1);
-    return (row?.response as SyncPushResult | undefined) ?? null;
+    if (!row) return null;
+    return { response: row.response as SyncPushResult, requestHash: row.requestHash };
   }
 
   async insertMutation(
@@ -51,6 +75,7 @@ export class SyncRepository {
       resource: string;
       recordId: string;
       operation: SyncOperation;
+      requestHash: string;
       response: SyncPushResult;
     },
   ): Promise<void> {
@@ -87,6 +112,8 @@ export class SyncRepository {
   ): Promise<AppendSyncChangeResult> {
     const now = new Date();
     const isDelete = input.operation === 'delete';
+    // REST writes and sync pushes both serialize on this lock before bumping the record version.
+    await this.lockRecord(conn, input.tenantId, input.resource, input.recordId);
     const [record] = await conn
       .insert(syncRecords)
       .values({

@@ -27,10 +27,11 @@ describe('AdminAuthGuard', () => {
       email: 'admin@example.com',
       displayName: 'Admin',
       disabledAt: null,
+      tokenVersion: 1,
       createdAt: new Date(),
     };
     const jwt = {
-      verify: vi.fn().mockResolvedValue({ id: admin.id, email: admin.email }),
+      verify: vi.fn().mockResolvedValue({ id: admin.id, email: admin.email, tokenVersion: 1 }),
     };
     const repository = { findById: vi.fn().mockResolvedValue(admin) };
     const guard = new AdminAuthGuard(jwt as unknown as AdminJwtService, repository as unknown as PlatformAdminRepository);
@@ -50,8 +51,25 @@ describe('AdminAuthGuard', () => {
   });
 
   it('rejects disabled admins with 401', async () => {
-    const jwt = { verify: vi.fn().mockResolvedValue({ id: 'admin-1', email: 'admin@example.com' }) };
-    const repository = { findById: vi.fn().mockResolvedValue({ id: 'admin-1', disabledAt: new Date() }) };
+    const jwt = {
+      verify: vi.fn().mockResolvedValue({ id: 'admin-1', email: 'admin@example.com', tokenVersion: 1 }),
+    };
+    const repository = {
+      findById: vi.fn().mockResolvedValue({ id: 'admin-1', disabledAt: new Date(), tokenVersion: 1 }),
+    };
+    const guard = new AdminAuthGuard(jwt as unknown as AdminJwtService, repository as unknown as PlatformAdminRepository);
+    await expect(guard.canActivate(contextWith('Bearer admin.jwt.token').context)).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+  });
+
+  it('rejects tokens issued before a password reset or disable (stale tokenVersion)', async () => {
+    const jwt = {
+      verify: vi.fn().mockResolvedValue({ id: 'admin-1', email: 'admin@example.com', tokenVersion: 1 }),
+    };
+    const repository = {
+      findById: vi.fn().mockResolvedValue({ id: 'admin-1', disabledAt: null, tokenVersion: 2 }),
+    };
     const guard = new AdminAuthGuard(jwt as unknown as AdminJwtService, repository as unknown as PlatformAdminRepository);
     await expect(guard.canActivate(contextWith('Bearer admin.jwt.token').context)).rejects.toBeInstanceOf(
       UnauthorizedException,

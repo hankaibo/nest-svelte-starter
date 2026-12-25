@@ -19,19 +19,33 @@ export class FilesMaintenanceService {
   /** Releases abandoned direct-upload reservations and removes their objects. */
   @Cron(CronExpression.EVERY_10_MINUTES)
   async expireUploadIntents(): Promise<number> {
-    const expired = await this.filesService.expireUploadIntents();
-    if (expired > 0) {
-      this.logger.log(`files upload intents: expired ${expired} reservation(s)`);
+    try {
+      const expired = await this.filesService.expireUploadIntents();
+      if (expired > 0) {
+        this.logger.log(`files upload intents: expired ${expired} reservation(s)`);
+      }
+      return expired;
+    } catch (error) {
+      this.logger.error(
+        `files upload intent cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      return 0;
     }
-    return expired;
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_3AM)
   async reconcileStorageUsage(): Promise<number> {
-    const repaired = await this.repository.reconcileStorageUsage();
-    if (repaired > 0) {
-      this.logger.log(`files usage reconcile: repaired ${repaired} tenant(s)`);
+    try {
+      const repaired = await this.repository.reconcileStorageUsage();
+      if (repaired > 0) {
+        this.logger.log(`files usage reconcile: repaired ${repaired} tenant(s)`);
+      }
+      return repaired;
+    } catch (error) {
+      this.logger.error(
+        `files usage reconcile failed: ${error instanceof Error ? error.message : 'unknown error'}`,
+      );
+      return 0;
     }
-    return repaired;
   }
 }

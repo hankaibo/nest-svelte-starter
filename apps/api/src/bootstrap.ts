@@ -27,7 +27,7 @@ export function configureApp(app: INestApplication): INestApplication {
   app.setGlobalPrefix(apiPrefix);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
 
-  app.useGlobalFilters(new HttpExceptionFilter());
+  app.useGlobalFilters(new HttpExceptionFilter(nodeEnv));
 
   // Cross-site request forgery checks for browser requests (Origin / Fetch Metadata).
   app.enableCsrfProtection({ trustedOrigins: webOrigins });

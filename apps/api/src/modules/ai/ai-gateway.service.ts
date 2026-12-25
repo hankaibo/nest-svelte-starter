@@ -16,8 +16,8 @@ import {
   type AiUsageEvent,
   type InferSchemaOutput,
 } from '@nestjs/ai';
-import { EntitlementService, type QuotaResource } from '@modules/entitlements/entitlement.service.js';
-import { aiPeriodOf, quotaExceeded } from '@modules/entitlements/entitlement-quota.js';
+import { EntitlementService } from '@modules/entitlements/entitlement.service.js';
+import { quotaExceeded } from '@modules/entitlements/entitlement-quota.js';
 import { AiMeterService, type AiUsageAmounts } from './ai-meter.service.js';
 import { AiRepository } from './ai.repository.js';
 
@@ -64,6 +64,9 @@ const addUsage = (acc: AiUsageAmounts, usage: { inputTokens: number; outputToken
   totalTokens: acc.totalTokens + (usage.totalTokens ?? 0),
 });
 
+/** Reserved token budget before a call; under-counting actual usage by a full budget is impossible. */
+const DEFAULT_RESERVED_OUTPUT_TOKENS = 512;
+
 interface MappedAiError {
   errorCode: string;
   exception: HttpException;
@@ -100,30 +103,27 @@ export class AiGatewayService {
     }
 
     const limits = await this.entitlementService.getLimits(options.tenantId);
-    const period = aiPeriodOf(new Date());
-    const used = await this.repository.findMonthUsage(options.tenantId, period);
-    const deniedResource: QuotaResource | null =
-      used.totalTokens >= limits.aiMonthlyTokens
-        ? 'aiTokens'
-        : used.calls + 1 > limits.aiMonthlyCalls
-          ? 'aiCalls'
-          : null;
-    if (deniedResource) {
-      await this.meter.recordRun({
+    const maxOutputTokens = options.maxOutputTokens ?? feature.maxOutputTokens;
+    const reservedTokens = Math.max(1, maxOutputTokens ?? DEFAULT_RESERVED_OUTPUT_TOKENS);
+    const reservation = await this.meter.reserveCall({
+      tenantId: options.tenantId,
+      feature: feature.featureCode,
+      maxTokens: limits.aiMonthlyTokens,
+      maxCalls: limits.aiMonthlyCalls,
+      reservedTokens,
+    });
+    if (reservation.deniedResource) {
+      await this.meter.recordQuotaDenied({
         tenantId: options.tenantId,
         userId: options.userId ?? null,
         feature: feature.featureCode,
         provider: feature.providerKind,
         model: feature.model,
-        status: 'quota_denied',
-        errorCode: 'quota_exceeded',
-        latencyMs: 0,
         requestId: options.requestId ?? null,
       });
-      throw quotaExceeded(deniedResource);
+      throw quotaExceeded(reservation.deniedResource);
     }
 
-    const maxOutputTokens = options.maxOutputTokens ?? feature.maxOutputTokens;
     let accumulated: AiUsageAmounts = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
     const onUsage = (event: AiUsageEvent): void => {
       accumulated = addUsage(accumulated, event.usage);
@@ -151,13 +151,15 @@ export class AiGatewayService {
         : await this.ai.generateText(callOptions);
       const latencyMs = Date.now() - startedAt;
       const usage = normalizeUsage(result.usage);
-      await this.meter.recordRun({
+      await this.meter.reconcileRun({
         tenantId: options.tenantId,
         userId: options.userId ?? null,
         feature: feature.featureCode,
         provider: feature.providerKind,
         model: feature.model,
         status: 'ok',
+        period: reservation.period,
+        reservedTokens,
         usage,
         latencyMs,
         requestId: options.requestId ?? null,
@@ -179,13 +181,15 @@ export class AiGatewayService {
       const mapped = this.mapError(error);
       const usage =
         error instanceof AiBudgetExceededError ? normalizeUsage(error.usage) : accumulated;
-      await this.meter.recordRun({
+      await this.meter.reconcileRun({
         tenantId: options.tenantId,
         userId: options.userId ?? null,
         feature: feature.featureCode,
         provider: feature.providerKind,
         model: feature.model,
         status: 'error',
+        period: reservation.period,
+        reservedTokens,
         usage,
         latencyMs,
         requestId: options.requestId ?? null,

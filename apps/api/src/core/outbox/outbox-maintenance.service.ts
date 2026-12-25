@@ -22,13 +22,17 @@ export class OutboxMaintenanceService {
     const inboxBefore = now - cfg.inboxRetentionDays * 24 * 60 * 60 * 1000;
     const deadBefore = now - cfg.deadLetterRetentionDays * 24 * 60 * 60 * 1000;
 
-    const [prunedInbox, purgedDeadLetters] = await Promise.all([
-      this.store.pruneInbox(inboxBefore),
-      this.store.purgeDeadLetters({ failedBefore: deadBefore }),
-    ]);
+    try {
+      const [prunedInbox, purgedDeadLetters] = await Promise.all([
+        this.store.pruneInbox(inboxBefore),
+        this.store.purgeDeadLetters({ failedBefore: deadBefore }),
+      ]);
 
-    if (prunedInbox > 0 || purgedDeadLetters > 0) {
-      this.logger.log(`outbox cleanup: prunedInbox=${prunedInbox} purgedDeadLetters=${purgedDeadLetters}`);
+      if (prunedInbox > 0 || purgedDeadLetters > 0) {
+        this.logger.log(`outbox cleanup: prunedInbox=${prunedInbox} purgedDeadLetters=${purgedDeadLetters}`);
+      }
+    } catch (error) {
+      this.logger.error(`outbox cleanup failed: ${error instanceof Error ? error.message : 'unknown error'}`);
     }
   }
 }

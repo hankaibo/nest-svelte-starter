@@ -6,6 +6,7 @@ import type { AppConfig } from '@core/config/app-config.type.js';
 export interface AdminIdentity {
   id: string;
   email: string;
+  tokenVersion: number;
 }
 
 const ADMIN_ISSUER = 'saas-admin';
@@ -23,15 +24,21 @@ export class AdminJwtService {
     this.verifier = new JwtVerifier({ key, issuer: ADMIN_ISSUER, audience: ADMIN_AUDIENCE });
   }
 
-  async sign(adminId: string, email: string): Promise<{ accessToken: string }> {
-    return { accessToken: this.signer.sign({ sub: adminId, email, scope: 'admin' }) };
+  async sign(adminId: string, email: string, tokenVersion: number): Promise<{ accessToken: string }> {
+    return { accessToken: this.signer.sign({ sub: adminId, email, scope: 'admin', tv: tokenVersion }) };
   }
 
   async verify(token: string): Promise<AdminIdentity> {
     const claims = await this.verifier.verify(token);
-    if (claims.scope !== 'admin' || typeof claims.sub !== 'string' || typeof claims.email !== 'string') {
+    if (
+      claims.scope !== 'admin' ||
+      typeof claims.sub !== 'string' ||
+      typeof claims.email !== 'string' ||
+      typeof claims.tv !== 'number' ||
+      !Number.isInteger(claims.tv)
+    ) {
       throw new Error('Invalid admin token');
     }
-    return { id: claims.sub, email: claims.email };
+    return { id: claims.sub, email: claims.email, tokenVersion: claims.tv };
   }
 }

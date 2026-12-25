@@ -266,6 +266,49 @@ describe('personal tenant and generic sync (e2e)', () => {
     const conflictRetry = await http().post(`${syncUrl}/push`).set(auth).send({ changes: [staleChange] });
     expect(conflictRetry.body).toEqual(conflict.body);
 
+    // Reusing an idempotency key with a different payload is rejected instead of replaying stale data.
+    const mismatchedPayload = await http()
+      .post(`${syncUrl}/push`)
+      .set(auth)
+      .send({
+        changes: [
+          {
+            idempotencyKey: 'update-offline-2',
+            resource: 'sample_item',
+            recordId: offlineId,
+            operation: 'upsert',
+            baseVersion: 1,
+            payload: { title: 'Different payload', content: 'different' },
+          },
+        ],
+      });
+    expect(mismatchedPayload.status).toBe(409);
+
+    // Omitting baseVersion on an existing record is treated as a conflict, never an overwrite.
+    const missingBaseVersion = await http()
+      .post(`${syncUrl}/push`)
+      .set(auth)
+      .send({
+        changes: [
+          {
+            idempotencyKey: 'missing-base-version',
+            resource: 'sample_item',
+            recordId: offlineId,
+            operation: 'upsert',
+            payload: { title: 'Blind overwrite', content: 'nope' },
+          },
+        ],
+      });
+    expect(missingBaseVersion.status).toBe(200);
+    expect(missingBaseVersion.body.results[0]).toMatchObject({
+      status: 'conflict',
+      version: 2,
+      payload: { id: offlineId, title: 'Offline item v2', content: null },
+    });
+    expect((await http().get(`${base}/sample-items/${offlineId}`).set(auth)).body.title).toBe(
+      'Offline item v2',
+    );
+
     // Delete with matching baseVersion creates a tombstone and removes the business row.
     const deleted = await http()
       .post(`${syncUrl}/push`)
@@ -297,6 +340,75 @@ describe('personal tenant and generic sync (e2e)', () => {
       version: 3,
       payload: null,
     });
+  });
+
+  it('serializes concurrent pushes on the same record so only one wins a baseVersion', async () => {
+    const owner = await signIn('apple-sync-concurrent');
+    const tenantId = await createTenant(owner.accessToken, 'Concurrent Sync');
+    const base = `/api/v1/tenants/${tenantId}`;
+    const syncUrl = `${base}/sync`;
+    const auth = bearer(owner.accessToken);
+    const recordId = randomUUID();
+
+    const created = await http()
+      .post(`${syncUrl}/push`)
+      .set(auth)
+      .send({
+        changes: [
+          {
+            idempotencyKey: 'concurrent-create',
+            resource: 'sample_item',
+            recordId,
+            operation: 'upsert',
+            payload: { title: 'Initial', content: 'v1' },
+          },
+        ],
+      });
+    expect(created.status).toBe(200);
+    expect(created.body.results[0]).toMatchObject({ status: 'applied', version: 1 });
+
+    const [first, second] = await Promise.all([
+      http()
+        .post(`${syncUrl}/push`)
+        .set(auth)
+        .send({
+          changes: [
+            {
+              idempotencyKey: 'concurrent-a',
+              resource: 'sample_item',
+              recordId,
+              operation: 'upsert',
+              baseVersion: 1,
+              payload: { title: 'Writer A', content: 'a' },
+            },
+          ],
+        }),
+      http()
+        .post(`${syncUrl}/push`)
+        .set(auth)
+        .send({
+          changes: [
+            {
+              idempotencyKey: 'concurrent-b',
+              resource: 'sample_item',
+              recordId,
+              operation: 'upsert',
+              baseVersion: 1,
+              payload: { title: 'Writer B', content: 'b' },
+            },
+          ],
+        }),
+    ]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const outcomes = [first.body.results[0], second.body.results[0]].sort((a, b) =>
+      String(a.status).localeCompare(String(b.status)),
+    );
+    expect(outcomes.map((r) => r.status)).toEqual(['applied', 'conflict']);
+    expect(outcomes[0].version).toBe(2);
+    expect(outcomes[1].version).toBe(2);
+    const winnerTitle = outcomes[0].payload.title as string;
+    expect((await http().get(`${base}/sample-items/${recordId}`).set(auth)).body.title).toBe(winnerTitle);
   });
 
   it('filters resources, paginates with a cursor, rolls back failed batches and isolates tenants', async () => {

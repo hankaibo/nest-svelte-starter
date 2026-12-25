@@ -18,10 +18,12 @@ describe('AdminJwtService', () => {
     const { accessToken } = await service().sign(
       '11111111-1111-4111-8111-111111111111',
       'admin@example.com',
+      3,
     );
     await expect(service().verify(accessToken)).resolves.toEqual({
       id: '11111111-1111-4111-8111-111111111111',
       email: 'admin@example.com',
+      tokenVersion: 3,
     });
   });
 
@@ -42,7 +44,7 @@ describe('AdminJwtService', () => {
       audience: 'admin-api',
       ttl: '1s',
       now: () => Date.now() - 60_000,
-    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin' });
+    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin', tv: 1 });
     await expect(service().verify(expired)).rejects.toThrow();
   });
 
@@ -52,15 +54,25 @@ describe('AdminJwtService', () => {
       issuer: 'other',
       audience: 'admin-api',
       ttl: '2h',
-    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin' });
+    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin', tv: 1 });
     const wrongAudience = new JwtSigner({
       key: ADMIN_SECRET,
       issuer: 'saas-admin',
       audience: 'other',
       ttl: '2h',
-    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin' });
+    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin', tv: 1 });
     await expect(service().verify(wrongIssuer)).rejects.toThrow();
     await expect(service().verify(wrongAudience)).rejects.toThrow();
+  });
+
+  it('rejects tokens without a tokenVersion claim', async () => {
+    const noVersion = new JwtSigner({
+      key: ADMIN_SECRET,
+      issuer: 'saas-admin',
+      audience: 'admin-api',
+      ttl: '2h',
+    }).sign({ sub: 'admin-1', email: 'admin@example.com', scope: 'admin' });
+    await expect(service().verify(noVersion)).rejects.toThrow();
   });
 
   it('rejects tokens without the admin scope', async () => {

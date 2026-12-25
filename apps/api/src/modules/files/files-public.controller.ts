@@ -80,7 +80,7 @@ export class FilesPublicController {
   @Get(':key')
   @ApiOperation({ summary: 'Serve a legacy flat key (user avatar) publicly' })
   async serveFlat(@Param('key') key: string, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    if (!PUBLIC_FLAT_KEY_RE.test(key)) {
+    if (!PUBLIC_FLAT_KEY_RE.test(key) || !(await this.filesService.isActiveAvatarKey(key))) {
       throw new NotFoundException();
     }
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');

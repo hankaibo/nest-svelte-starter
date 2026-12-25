@@ -1,23 +1,33 @@
-import { UnauthorizedException } from '@nestjs/common';
+import { HttpStatus, UnauthorizedException } from '@nestjs/common';
 import { PasswordHasher } from '@nestjs/authentication';
 import { describe, expect, it, vi } from 'vitest';
-import { AdminAuthService } from './admin-auth.service.js';
+import { AdminAuthService, MAX_FAILED_LOGIN_ATTEMPTS } from './admin-auth.service.js';
 import type { AdminJwtService } from './admin-jwt.service.js';
 import type { PlatformAdminRepository } from './platform-admin.repository.js';
 
 const hasher = new PasswordHasher({ logN: 10 });
 
+const makeAdmin = async (overrides: Record<string, unknown> = {}) => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  email: 'admin@example.com',
+  passwordHash: await hasher.hash('correct horse battery'),
+  displayName: 'Admin',
+  disabledAt: null,
+  failedLoginAttempts: 0,
+  lockedUntil: null,
+  tokenVersion: 1,
+  createdAt: new Date('2026-01-01T00:00:00.000Z'),
+  updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+  ...overrides,
+});
+
 describe('AdminAuthService', () => {
   it('returns a token and admin profile for valid credentials', async () => {
-    const admin = {
-      id: '11111111-1111-4111-8111-111111111111',
-      email: 'admin@example.com',
-      passwordHash: await hasher.hash('correct horse battery'),
-      displayName: 'Admin',
-      disabledAt: null,
-      createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    const admin = await makeAdmin();
+    const repository = {
+      findByEmail: vi.fn().mockResolvedValue(admin),
+      clearLoginFailures: vi.fn().mockResolvedValue(undefined),
     };
-    const repository = { findByEmail: vi.fn().mockResolvedValue(admin) };
     const jwt = { sign: vi.fn().mockResolvedValue({ accessToken: 'admin.jwt.token' }) };
     const service = new AdminAuthService(
       repository as unknown as PlatformAdminRepository,
@@ -37,17 +47,15 @@ describe('AdminAuthService', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
       },
     });
-    expect(jwt.sign).toHaveBeenCalledWith(admin.id, admin.email);
+    expect(jwt.sign).toHaveBeenCalledWith(admin.id, admin.email, 1);
   });
 
-  it('rejects a wrong password with 401', async () => {
-    const admin = {
-      id: 'admin-1',
-      email: 'admin@example.com',
-      passwordHash: await hasher.hash('correct horse battery'),
-      disabledAt: null,
+  it('rejects a wrong password with 401 and records the failure', async () => {
+    const admin = await makeAdmin({ id: '11111111-1111-4111-8111-111111111112' });
+    const repository = {
+      findByEmail: vi.fn().mockResolvedValue(admin),
+      recordFailedLogin: vi.fn().mockResolvedValue({ lockedUntil: null }),
     };
-    const repository = { findByEmail: vi.fn().mockResolvedValue(admin) };
     const jwt = { sign: vi.fn() };
     const service = new AdminAuthService(
       repository as unknown as PlatformAdminRepository,
@@ -57,16 +65,47 @@ describe('AdminAuthService', () => {
     await expect(
       service.signIn({ email: 'admin@example.com', password: 'wrong password' }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(repository.recordFailedLogin).toHaveBeenCalledWith(
+      admin.id,
+      MAX_FAILED_LOGIN_ATTEMPTS,
+      expect.any(Number),
+    );
+    expect(jwt.sign).not.toHaveBeenCalled();
+  });
+
+  it('returns 429 when the failure threshold locks the account', async () => {
+    const admin = await makeAdmin();
+    const repository = {
+      findByEmail: vi.fn().mockResolvedValue(admin),
+      recordFailedLogin: vi.fn().mockResolvedValue({ lockedUntil: new Date(Date.now() + 60_000) }),
+    };
+    const service = new AdminAuthService(
+      repository as unknown as PlatformAdminRepository,
+      { sign: vi.fn() } as unknown as AdminJwtService,
+      hasher,
+    );
+    await expect(
+      service.signIn({ email: 'admin@example.com', password: 'wrong password' }),
+    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+  });
+
+  it('rejects a locked admin before checking the password', async () => {
+    const admin = await makeAdmin({ lockedUntil: new Date(Date.now() + 60_000) });
+    const repository = { findByEmail: vi.fn().mockResolvedValue(admin) };
+    const jwt = { sign: vi.fn() };
+    const service = new AdminAuthService(
+      repository as unknown as PlatformAdminRepository,
+      jwt as unknown as AdminJwtService,
+      hasher,
+    );
+    await expect(
+      service.signIn({ email: 'admin@example.com', password: 'correct horse battery' }),
+    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
     expect(jwt.sign).not.toHaveBeenCalled();
   });
 
   it('rejects a disabled admin with 401', async () => {
-    const admin = {
-      id: 'admin-1',
-      email: 'admin@example.com',
-      passwordHash: await hasher.hash('correct horse battery'),
-      disabledAt: new Date(),
-    };
+    const admin = await makeAdmin({ disabledAt: new Date() });
     const repository = { findByEmail: vi.fn().mockResolvedValue(admin) };
     const jwt = { sign: vi.fn() };
     const service = new AdminAuthService(

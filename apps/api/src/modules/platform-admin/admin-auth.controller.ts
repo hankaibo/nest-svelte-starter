@@ -1,7 +1,14 @@
 import { Body, Controller, Get, HttpCode, Post, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { AdminSignInInput, AdminToken, AdminUser } from '@starter/contracts';
+import {
+  adminChangePasswordSchema,
+  type AdminChangePasswordInput,
+  type AdminSignInInput,
+  type AdminToken,
+  type AdminUser,
+} from '@starter/contracts';
+import { zBody } from '@shared/zod-validation.pipe.js';
 import type { PlatformAdminRow } from '@core/database/schema/index.js';
 import { AdminAuthGuard } from './admin-auth.guard.js';
 import { AdminAuthService, toAdminUser } from './admin-auth.service.js';
@@ -27,5 +34,17 @@ export class AdminAuthController {
   @ApiOperation({ summary: 'Read the current platform admin' })
   me(@AdminCurrentUser() admin: PlatformAdminRow): AdminUser {
     return toAdminUser(admin);
+  }
+
+  @Post('change-password')
+  @UseGuards(AdminAuthGuard)
+  @HttpCode(200)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Change the current admin password and rotate the access token' })
+  changePassword(
+    @AdminCurrentUser() admin: PlatformAdminRow,
+    @Body(zBody(adminChangePasswordSchema)) body: AdminChangePasswordInput,
+  ): Promise<AdminToken> {
+    return this.adminAuthService.changePassword(admin.id, body);
   }
 }

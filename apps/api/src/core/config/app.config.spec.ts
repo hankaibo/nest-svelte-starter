@@ -186,7 +186,7 @@ describe('loadAppConfig', () => {
     delete process.env.PORT;
     try {
       const config = loadAppConfig();
-      expect(config.port).toBe(4100);
+      expect(config.port).toBe(3000);
       expect(config.webOrigins).toEqual(['https://app.example.com']);
       expect(config.auth.jwtAudience).toBe('ios');
       expect(config.auth.accessTokenTtl).toBe('30m');
@@ -249,7 +249,7 @@ describe('loadAppConfig', () => {
     const previous = { ...process.env };
     Object.assign(process.env, baseEnv(), { WEB_ORIGINS: ' , ' });
     try {
-      expect(loadAppConfig().webOrigins).toEqual(['http://localhost:5180']);
+      expect(loadAppConfig().webOrigins).toEqual(['http://localhost:5173']);
     } finally {
       process.env = previous;
     }
@@ -298,7 +298,7 @@ describe('storage public URL', () => {
     delete process.env.API_PORT;
     delete process.env.PORT;
     try {
-      expect(loadAppConfig().storage.publicBaseUrl).toBe('http://localhost:4100/api/v1/files');
+      expect(loadAppConfig().storage.publicBaseUrl).toBe('http://localhost:3000/api/v1/files');
     } finally {
       process.env = previous;
     }

@@ -241,7 +241,7 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
       visibility: 'public',
       expiresAt: null,
       url: expect.stringMatching(
-        new RegExp(`^http://localhost:4100/api/v1/files/tenants/${tenantId}/public/[0-9a-f-]{36}\\.png$`),
+        new RegExp(`^http://localhost:3000/api/v1/files/tenants/${tenantId}/public/[0-9a-f-]{36}\\.png$`),
       ),
     });
     const publicServed = await fetchUrl(publicUrlRes.body.url);
@@ -387,7 +387,7 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
       status: 'active',
       contentType: 'image/png',
       sizeBytes: PNG.length,
-      sha256: null,
+      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
     });
     expect(completed.body).not.toHaveProperty('key');
 
@@ -828,6 +828,8 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
     expect(me.status).toBe(200);
     expect(me.body.avatarKey).toBe(uploaded.body.avatarKey);
 
+    // A flat key is only served while an active user still references it.
+    expect((await http().get('/api/v1/files/00000000-0000-4000-8000-000000000000.png')).status).toBe(404);
     const served = await http().get(`/api/v1/files/${uploaded.body.avatarKey}`);
     expect(served.status).toBe(200);
     expect(served.headers['cross-origin-resource-policy']).toBe('cross-origin');

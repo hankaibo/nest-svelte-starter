@@ -29,7 +29,7 @@ export class AdminAuthGuard implements CanActivate {
     }
 
     const admin = await this.platformAdminRepository.findById(identity.id);
-    if (!admin || admin.disabledAt) {
+    if (!admin || admin.disabledAt || admin.tokenVersion !== identity.tokenVersion) {
       throw new UnauthorizedException();
     }
     request.admin = admin;

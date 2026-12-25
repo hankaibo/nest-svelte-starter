@@ -1,4 +1,12 @@
-import { ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  ConflictException,
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  UnprocessableEntityException,
+} from '@nestjs/common';
 import { TokenService } from '@nestjs/authentication';
 import { Outbox } from '@nestjs/outbox';
 import { Storage } from '@nestjs/storage';
@@ -165,12 +173,42 @@ export class AccountService {
    *   removed and the tenant stays with the remaining owners.
    * - Shared tenant where caller is the last active owner but other active members remain:
    *   409 `TENANT_TRANSFER_REQUIRED` (promote another owner first); nothing is changed.
-   * - Avatar object is removed via `user.objects.deleted`; refresh tokens are revoked;
-   *   optionally the Sign in with Apple grant is revoked when an authorization code is provided.
+   * - Avatar object is removed via `user.objects.deleted`; refresh tokens are revoked.
+   * - When Apple revocation credentials are configured, a fresh `authorizationCode` is required
+   *   and the Sign in with Apple grant is revoked before any account data is deleted. If the
+   *   revocation call fails, the account is left untouched so the client can retry.
    */
   async deleteAccount(userId: string, input: DeleteAccountInput): Promise<void> {
     const user = await this.repository.findUser(userId);
     if (!user) throw new NotFoundException('Account not found');
+
+    if (this.appleTokenRevoker.isConfigured()) {
+      const authorizationCode = input.authorizationCode?.trim();
+      if (!authorizationCode) {
+        throw new UnprocessableEntityException({
+          statusCode: 422,
+          message: 'A fresh Sign in with Apple authorization code is required to delete this account',
+          code: 'APPLE_AUTHORIZATION_CODE_REQUIRED',
+        });
+      }
+      try {
+        await this.appleTokenRevoker.revokeAuthorizationCode(authorizationCode);
+      } catch (error) {
+        this.logger.error(
+          `Apple token revocation failed before deleting account ${userId}: ${(error as Error).message}`,
+        );
+        throw new BadGatewayException({
+          statusCode: 502,
+          message: 'Failed to revoke Sign in with Apple access; account was not deleted',
+          code: 'APPLE_REVOCATION_FAILED',
+        });
+      }
+    } else {
+      this.logger.warn(
+        'Apple token revocation skipped on account deletion: configure APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY and APPLE_CLIENT_IDS',
+      );
+    }
+
     const membershipRows = await this.repository.listMembershipsWithTenants(userId);
     const tenantIds = [...new Set(membershipRows.map((row) => row.tenant.id))].sort();
     let queuedDeletion = false;
@@ -260,15 +298,6 @@ export class AccountService {
       this.logger.error(
         `Failed to revoke refresh tokens for deleted account ${userId}: ${(error as Error).message}`,
       );
-    }
-    if (input.authorizationCode) {
-      try {
-        await this.appleTokenRevoker.revokeAuthorizationCode(input.authorizationCode);
-      } catch (error) {
-        this.logger.warn(
-          `Apple token revocation failed after deleting account ${userId}: ${(error as Error).message}`,
-        );
-      }
     }
   }
 }

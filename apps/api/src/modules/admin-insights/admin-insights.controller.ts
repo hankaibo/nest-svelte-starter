@@ -1,4 +1,5 @@
 import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   adminAuditQuerySchema,
@@ -15,6 +16,7 @@ import { AdminInsightsService } from './admin-insights.service.js';
 @ApiTags('admin-insights')
 @ApiBearerAuth()
 @UseGuards(AdminAuthGuard)
+@Throttle({ default: { ttl: 60_000, limit: 60 } })
 @Controller('admin')
 export class AdminInsightsController {
   constructor(private readonly adminInsightsService: AdminInsightsService) {}
