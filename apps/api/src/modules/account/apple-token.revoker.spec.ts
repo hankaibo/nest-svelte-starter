@@ -1,6 +1,11 @@
 import { generateKeyPairSync, verify } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { buildAppleClientSecret, AppleTokenRevoker } from './apple-token.revoker.js';
+import {
+  AppleRevocationPermanentError,
+  AppleRevocationTransientError,
+  AppleTokenRevoker,
+  buildAppleClientSecret,
+} from './apple-token.revoker.js';
 import type { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '@core/config/app-config.type.js';
 
@@ -98,15 +103,149 @@ describe('AppleTokenRevoker', () => {
     }
   });
 
-  it('throws without leaking Apple response bodies when the exchange fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('secret-detail', { status: 400 })));
+  const configured = () =>
+    new AppleTokenRevoker(
+      configWith({ teamId: 'TEAM123456', keyId: 'KEY1234567', privateKeyPem: PRIVATE_PEM }),
+    );
+
+  it('treats invalid_grant/invalid_token as already revoked instead of failing deletion', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: 'invalid_grant' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
     try {
-      const revoker = new AppleTokenRevoker(
-        configWith({ teamId: 'TEAM123456', keyId: 'KEY1234567', privateKeyPem: PRIVATE_PEM }),
+      await expect(configured().revokeAuthorizationCode('expired-code')).resolves.toBe('already_revoked');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ refresh_token: 'apple-refresh' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'invalid_token' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+    );
+    try {
+      await expect(configured().revokeAuthorizationCode('code')).resolves.toBe('already_revoked');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('carries the authorization code on transient exchange failures without leaking bodies', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('secret-detail', { status: 503 })));
+    try {
+      const error = await configured()
+        .revokeAuthorizationCode('bad-code')
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(AppleRevocationTransientError);
+      expect((error as AppleRevocationTransientError).credential).toEqual({
+        kind: 'authorization_code',
+        value: 'bad-code',
+      });
+      expect((error as Error).message).not.toContain('secret-detail');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('carries the exchanged refresh token on transient revocation failures', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ refresh_token: 'apple-refresh' }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        )
+        .mockResolvedValueOnce(
+          new Response(JSON.stringify({ error: 'server_error' }), {
+            status: 500,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        ),
+    );
+    try {
+      const error = await configured()
+        .revokeAuthorizationCode('code')
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(AppleRevocationTransientError);
+      expect((error as AppleRevocationTransientError).credential).toEqual({
+        kind: 'refresh_token',
+        value: 'apple-refresh',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('treats network failures as transient and non-retryable 4xx as permanent', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+    try {
+      const error = await configured()
+        .revokeAuthorizationCode('code')
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(AppleRevocationTransientError);
+      expect((error as AppleRevocationTransientError).credential).toEqual({
+        kind: 'authorization_code',
+        value: 'code',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: 'invalid_client' }), {
+          status: 400,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+    try {
+      await expect(configured().revokeAuthorizationCode('code')).rejects.toBeInstanceOf(
+        AppleRevocationPermanentError,
       );
-      await expect(revoker.revokeAuthorizationCode('bad-code')).rejects.toThrow(
-        'Apple token exchange failed with status 400',
-      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('retries a saved refresh token directly and treats invalid_token as already revoked', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ error: 'invalid_token' }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchSpy);
+    try {
+      await expect(
+        configured().retryRevokeCredential({ kind: 'refresh_token', value: 'apple-refresh' }),
+      ).resolves.toBe('already_revoked');
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://appleid.apple.com/auth/revoke');
+      expect(new URLSearchParams(init.body as URLSearchParams).get('token')).toBe('apple-refresh');
     } finally {
       vi.unstubAllGlobals();
     }

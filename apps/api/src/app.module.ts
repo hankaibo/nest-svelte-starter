@@ -5,7 +5,7 @@ import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
 import { OutboxModule, OutboxStorage } from '@nestjs/outbox';
 import { PostgresOutboxStore, fromDrizzle } from '@nestjs/outbox/postgres';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 import { ScheduleModule } from '@nestjs/schedule';
 import { LoggerModule } from 'nestjs-pino';
 
@@ -13,6 +13,7 @@ import type { AppConfig } from '@core/config/app-config.type.js';
 import configuration from '@core/config/configuration.js';
 import { DatabaseModule, DRIZZLE } from '@core/database/database.module.js';
 import { StorageModule } from '@core/storage/storage.module.js';
+import { AppThrottlerGuard } from '@core/throttling/app-throttler.guard.js';
 import { OutboxMaintenanceService } from '@core/outbox/outbox-maintenance.service.js';
 import type { DrizzleDb } from '@core/database/database.js';
 import { HealthModule } from '@core/health/health.module.js';
@@ -126,7 +127,7 @@ import { TenantsModule } from '@modules/tenants/tenants.module.js';
     HealthModule,
   ],
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: AppThrottlerGuard },
     OutboxMaintenanceService,
     {
       provide: PostgresOutboxStore,

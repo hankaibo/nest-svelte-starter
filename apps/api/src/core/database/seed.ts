@@ -64,6 +64,7 @@ async function main() {
         email: SEED_ADMIN_EMAIL,
         passwordHash: await hasher.hash(SEED_ADMIN_PASSWORD),
         displayName: SEED_ADMIN_NAME,
+        role: 'superadmin',
       });
       console.log(`[seed] created platform admin ${SEED_ADMIN_EMAIL}`);
     } else {

@@ -95,9 +95,23 @@ export class AccountRepository {
   async listPendingUploadIntentKeys(
     conn: DbExecutor,
     tenantId: string,
-  ): Promise<Array<{ id: string; key: string }>> {
+  ): Promise<
+    Array<{
+      id: string;
+      tenantId: string;
+      visibility: string;
+      contentType: string;
+      key: string;
+    }>
+  > {
     return conn
-      .select({ id: fileUploadIntents.id, key: fileUploadIntents.key })
+      .select({
+        id: fileUploadIntents.id,
+        tenantId: fileUploadIntents.tenantId,
+        visibility: fileUploadIntents.visibility,
+        contentType: fileUploadIntents.contentType,
+        key: fileUploadIntents.key,
+      })
       .from(fileUploadIntents)
       .where(
         and(eq(fileUploadIntents.tenantId, tenantId), eq(fileUploadIntents.status, 'pending')),

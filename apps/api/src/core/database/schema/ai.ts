@@ -44,8 +44,10 @@ export const aiUsageEvents = pgTable(
     /** Provider kind snapshot, e.g. `openai-compatible`. */
     provider: varchar('provider', { length: 60 }),
     model: varchar('model', { length: 80 }),
-    /** `ok` | `error` | `quota_denied`. */
+    /** `pending` (reserved before the provider call) | `ok` | `error` | `quota_denied`. */
     status: varchar('status', { length: 20 }).notNull(),
+    /** Token budget reserved on the `'*'` counter row while this call was in flight. */
+    reservedTokens: integer('reserved_tokens').notNull().default(0),
     inputTokens: integer('input_tokens').notNull().default(0),
     outputTokens: integer('output_tokens').notNull().default(0),
     totalTokens: integer('total_tokens').notNull().default(0),
@@ -57,6 +59,7 @@ export const aiUsageEvents = pgTable(
   (table) => [
     index('ai_usage_events_tenant_created_idx').on(table.tenantId, table.createdAt),
     index('ai_usage_events_tenant_feature_created_idx').on(table.tenantId, table.feature, table.createdAt),
+    index('ai_usage_events_status_created_idx').on(table.status, table.createdAt),
   ],
 );
 

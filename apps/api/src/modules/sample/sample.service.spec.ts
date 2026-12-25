@@ -41,7 +41,10 @@ const setup = () => {
     remove: vi.fn().mockResolvedValue(row),
   };
   const outbox = { add: vi.fn().mockResolvedValue(undefined) };
-  const sync = { record: vi.fn().mockResolvedValue({ version: 1, seq: 1n }) };
+  const sync = {
+    lockRecord: vi.fn().mockResolvedValue(undefined),
+    record: vi.fn().mockResolvedValue({ version: 1, seq: 1n }),
+  };
   const service = new SampleService(
     db as unknown as DrizzleDb,
     repository as unknown as SampleRepository,
@@ -56,7 +59,18 @@ describe('SampleService', () => {
     const { db, tx, repository, outbox, sync, service } = setup();
     const result = await service.create(user(), { title: 'First item', content: 'Hello' });
     expect(db.transaction).toHaveBeenCalledTimes(1);
-    expect(repository.create).toHaveBeenCalledWith(TENANT_A, USER_ID, { title: 'First item', content: 'Hello' }, tx);
+    expect(sync.lockRecord).toHaveBeenCalledWith(tx, {
+      tenantId: TENANT_A,
+      resource: SAMPLE_SYNC_RESOURCE,
+      recordId: expect.any(String),
+    });
+    expect(repository.create).toHaveBeenCalledWith(
+      TENANT_A,
+      USER_ID,
+      { title: 'First item', content: 'Hello' },
+      tx,
+      expect.any(String),
+    );
     expect(outbox.add).toHaveBeenCalledWith(tx, {
       topic: SAMPLE_CREATED_TOPIC,
       key: row.id,

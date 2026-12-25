@@ -5,6 +5,8 @@ export const platformAdmins = pgTable('platform_admins', {
   email: varchar('email', { length: 254 }).notNull().unique(),
   passwordHash: text('password_hash').notNull(),
   displayName: varchar('display_name', { length: 80 }),
+  /** `superadmin` manages platform admins; at least one active superadmin must remain. */
+  role: varchar('role', { length: 20 }).notNull().default('admin'),
   disabledAt: timestamp('disabled_at', { withTimezone: true }),
   /** Consecutive failed password attempts; reset on success or lockout. */
   failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),

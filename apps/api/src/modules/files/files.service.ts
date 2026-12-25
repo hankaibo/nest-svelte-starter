@@ -52,7 +52,27 @@ export interface FileDeletedPayload {
 export interface FileUploadExpiredPayload {
   intentId: string;
   tenantId: string;
+  /** Signed staging key (presigned PUT target). */
   key: string;
+  /** Final non-presignable key when the object was moved during confirmation. */
+  finalKey?: string | null;
+}
+
+/**
+ * Deterministic final key for a direct upload: derived from the intent id so a crash after
+ * moving the object (but before the DB commit) can recover on retry. The presigned PUT only
+ * targets the staging key, so it can never overwrite this key after validation/hashing.
+ */
+export function uploadIntentFinalKey(intent: {
+  id: string;
+  tenantId: string;
+  visibility: string;
+  key: string;
+  contentType: string;
+}): string {
+  const match = /\.[a-z0-9]+$/i.exec(intent.key);
+  const extension = match?.[0] ?? FILE_EXTENSION_BY_CONTENT_TYPE[intent.contentType] ?? '';
+  return `tenants/${intent.tenantId}/${intent.visibility}/${intent.id}${extension}`;
 }
 
 /** Multer memory-storage file (we intentionally avoid @types/multer). */
@@ -155,6 +175,34 @@ export class FilesService {
       await this.storage.disk().delete(key);
     } catch (error) {
       this.logger.warn(`Failed to delete stored file ${key}: ${(error as Error).message}`);
+    }
+  }
+
+  async removeKeys(keys: Array<string | null | undefined>): Promise<void> {
+    const unique = [...new Set(keys.filter((key): key is string => Boolean(key)))];
+    for (const key of unique) {
+      await this.removeKey(key);
+    }
+  }
+
+  /**
+   * Moves the staged object to its final key once. If a previous attempt already moved it
+   * (crash recovery or concurrent confirm), the existing final object is reused.
+   */
+  private async finalizeUploadedObject(
+    disk: StorageDisk,
+    stagingKey: string,
+    finalKey: string,
+  ): Promise<void> {
+    if (await disk.exists(finalKey)) return;
+    if (!(await disk.exists(stagingKey))) {
+      throw new ConflictException('Upload has not been received');
+    }
+    try {
+      await disk.move(stagingKey, finalKey);
+    } catch (error) {
+      // A concurrent confirm may have moved the same staging object first.
+      if (!(await disk.exists(finalKey))) throw error;
     }
   }
 
@@ -330,24 +378,25 @@ export class FilesService {
     }
 
     const disk = this.storage.disk();
-    if (!(await disk.exists(intent.key))) {
-      throw new ConflictException('Upload has not been received');
-    }
-    const stat = await disk.stat(intent.key);
+    const finalKey = uploadIntentFinalKey(intent);
+    await this.finalizeUploadedObject(disk, intent.key, finalKey);
+
+    // Everything below reads the finalized key: the staging presign can no longer change it.
+    const stat = await disk.stat(finalKey);
     if (stat.size !== intent.sizeBytes) {
-      await this.removeKey(intent.key);
+      await this.removeKeys([finalKey, intent.key]);
       throw new UnprocessableEntityException('Uploaded file size does not match the intent');
     }
-    const head = await readObjectHead(disk, intent.key);
+    const head = await readObjectHead(disk, finalKey);
     const detected = detectContentType(head);
     if (!detected || detected !== intent.contentType) {
-      await this.removeKey(intent.key);
+      await this.removeKeys([finalKey, intent.key]);
       throw new UnsupportedMediaTypeException(
         `Uploaded bytes do not match declared type ${intent.contentType}. Allowed types: ${FILE_ALLOWED_CONTENT_TYPES.join(', ')}`,
       );
     }
 
-    const sha256 = await hashObject(disk, intent.key);
+    const sha256 = await hashObject(disk, finalKey);
     const limits = await this.entitlementService.getLimits(tenantId);
     const outcome = await this.db.transaction(async (tx) => {
       await this.repository.lockTenant(tx, tenantId);
@@ -375,7 +424,7 @@ export class FilesService {
       const inserted = await this.repository.insertFile(tx, {
         tenantId,
         uploadedBy: locked.uploadedBy,
-        key: locked.key,
+        key: finalKey,
         sizeBytes: locked.sizeBytes,
         contentType: locked.contentType,
         sha256,
@@ -388,7 +437,7 @@ export class FilesService {
     });
 
     if (outcome.kind === 'quota') {
-      await this.removeKey(intent.key);
+      await this.removeKeys([finalKey, intent.key]);
       throw storageQuotaExceeded();
     }
     return toFileRecord(outcome.row);
@@ -406,6 +455,7 @@ export class FilesService {
             intentId: row.id,
             tenantId: row.tenantId,
             key: row.key,
+            finalKey: uploadIntentFinalKey(row),
           } satisfies FileUploadExpiredPayload,
         });
       }

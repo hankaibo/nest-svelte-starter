@@ -3,7 +3,8 @@ export const CONSOLE_TABS = [
 	{ id: 'tenants', label: '租户与用户', description: '租户套餐、配额与用户状态' },
 	{ id: 'ai', label: 'AI 网关', description: '供应商、密钥与功能路由' },
 	{ id: 'files', label: '文件存储', description: '跨租户文件与容量' },
-	{ id: 'audit', label: '审计与事件', description: '审计日志与 Outbox 队列' }
+	{ id: 'audit', label: '审计与事件', description: '审计日志与 Outbox 队列' },
+	{ id: 'admins', label: '管理员与密码', description: '管理员账号治理与修改当前密码' }
 ] as const;
 
 export type ConsoleTab = (typeof CONSOLE_TABS)[number]['id'];

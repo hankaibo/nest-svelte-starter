@@ -16,6 +16,7 @@ import {
   type AiUsageEvent,
   type InferSchemaOutput,
 } from '@nestjs/ai';
+import { randomUUID } from 'node:crypto';
 import { EntitlementService } from '@modules/entitlements/entitlement.service.js';
 import { quotaExceeded } from '@modules/entitlements/entitlement-quota.js';
 import { AiMeterService, type AiUsageAmounts } from './ai-meter.service.js';
@@ -64,8 +65,42 @@ const addUsage = (acc: AiUsageAmounts, usage: { inputTokens: number; outputToken
   totalTokens: acc.totalTokens + (usage.totalTokens ?? 0),
 });
 
-/** Reserved token budget before a call; under-counting actual usage by a full budget is impossible. */
+/** Fallback output budget when neither the call nor the feature caps `maxOutputTokens`. */
 const DEFAULT_RESERVED_OUTPUT_TOKENS = 512;
+
+/**
+ * Conservative upper-bound estimate of prompt-side tokens. `utf8Bytes / 2` assumes at most
+ * ~2 bytes per token for BPE tokenizers (ASCII/code is ~3-4 bytes/token, CJK ~3 bytes/token),
+ * so the pre-call reservation covers the input instead of only `maxOutputTokens`.
+ */
+export const estimateAiInputTokens = (
+  options: Pick<
+    AiGatewayRunOptions,
+    'instructions' | 'prompt' | 'messages' | 'schemaName' | 'schemaDescription'
+  >,
+): number => {
+  const parts: string[] = [];
+  if (options.instructions) parts.push(options.instructions);
+  if (options.prompt) parts.push(options.prompt);
+  if (options.messages !== undefined) parts.push(JSON.stringify(options.messages));
+  if (options.schemaName) parts.push(options.schemaName);
+  if (options.schemaDescription) parts.push(options.schemaDescription);
+  const bytes = Buffer.byteLength(parts.join('\n'), 'utf8');
+  return Math.ceil(bytes / 2);
+};
+
+export const computeAiReservedTokens = (
+  options: Pick<
+    AiGatewayRunOptions,
+    'instructions' | 'prompt' | 'messages' | 'schemaName' | 'schemaDescription'
+  >,
+  maxOutputTokens: number | null | undefined,
+): number =>
+  Math.max(
+    1,
+    estimateAiInputTokens(options) +
+      Math.max(0, maxOutputTokens ?? DEFAULT_RESERVED_OUTPUT_TOKENS),
+  );
 
 interface MappedAiError {
   errorCode: string;
@@ -104,10 +139,15 @@ export class AiGatewayService {
 
     const limits = await this.entitlementService.getLimits(options.tenantId);
     const maxOutputTokens = options.maxOutputTokens ?? feature.maxOutputTokens;
-    const reservedTokens = Math.max(1, maxOutputTokens ?? DEFAULT_RESERVED_OUTPUT_TOKENS);
+    const reservedTokens = computeAiReservedTokens(options, maxOutputTokens);
+    const requestId = options.requestId ?? randomUUID();
     const reservation = await this.meter.reserveCall({
       tenantId: options.tenantId,
+      userId: options.userId ?? null,
       feature: feature.featureCode,
+      provider: feature.providerKind,
+      model: feature.model,
+      requestId,
       maxTokens: limits.aiMonthlyTokens,
       maxCalls: limits.aiMonthlyCalls,
       reservedTokens,
@@ -119,9 +159,13 @@ export class AiGatewayService {
         feature: feature.featureCode,
         provider: feature.providerKind,
         model: feature.model,
-        requestId: options.requestId ?? null,
+        requestId,
       });
       throw quotaExceeded(reservation.deniedResource);
+    }
+    const reservationId = reservation.reservationId;
+    if (!reservationId) {
+      throw new Error('AI reservation did not produce a usage event');
     }
 
     let accumulated: AiUsageAmounts = { inputTokens: 0, outputTokens: 0, totalTokens: 0 };
@@ -152,6 +196,7 @@ export class AiGatewayService {
       const latencyMs = Date.now() - startedAt;
       const usage = normalizeUsage(result.usage);
       await this.meter.reconcileRun({
+        reservationId,
         tenantId: options.tenantId,
         userId: options.userId ?? null,
         feature: feature.featureCode,
@@ -162,7 +207,7 @@ export class AiGatewayService {
         reservedTokens,
         usage,
         latencyMs,
-        requestId: options.requestId ?? null,
+        requestId,
       });
       const base: AiGatewayTextResult = {
         text: result.text,
@@ -182,6 +227,7 @@ export class AiGatewayService {
       const usage =
         error instanceof AiBudgetExceededError ? normalizeUsage(error.usage) : accumulated;
       await this.meter.reconcileRun({
+        reservationId,
         tenantId: options.tenantId,
         userId: options.userId ?? null,
         feature: feature.featureCode,
@@ -192,7 +238,7 @@ export class AiGatewayService {
         reservedTokens,
         usage,
         latencyMs,
-        requestId: options.requestId ?? null,
+        requestId,
         errorCode: mapped.errorCode,
       });
       throw mapped.exception;

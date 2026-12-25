@@ -21,6 +21,7 @@ const TABLES = [
   'public.users',
   'public.tenants',
   'public.platform_admins',
+  'public.platform_audit_events',
   'public.refresh_tokens',
   'nest_outbox.messages',
   'nest_outbox.inbox',
@@ -56,17 +57,19 @@ describe('platform admin management (e2e)', () => {
     await pool.query(`TRUNCATE ${TABLES.join(', ')} CASCADE`);
     const passwordHash = await new PasswordHasher().hash(ADMIN_PASSWORD);
     await pool.query(
-      'INSERT INTO platform_admins (email, password_hash, display_name) VALUES ($1, $2, $3)',
-      [ADMIN_EMAIL, passwordHash, 'Admin'],
+      'INSERT INTO platform_admins (email, password_hash, display_name, role) VALUES ($1, $2, $3, $4)',
+      [ADMIN_EMAIL, passwordHash, 'Admin', 'superadmin'],
     );
-    const signIn = await http()
-      .post('/api/v1/admin/auth/sign-in')
-      .send({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
-    expect(signIn.status).toBe(200);
-    adminToken = signIn.body.accessToken;
+    // Obtain the fixture token through the service so the HTTP sign-in IP throttle is reserved
+    // for the tests that actually exercise sign-in.
+    const signIn = await app
+      .get(AdminAuthService)
+      .signIn({ email: ADMIN_EMAIL, password: ADMIN_PASSWORD });
+    adminToken = signIn.accessToken;
     const me = await http().get('/api/v1/admin/auth/me').set('Authorization', `Bearer ${adminToken}`);
     expect(me.status).toBe(200);
     expect(me.body.email).toBe(ADMIN_EMAIL);
+    expect(me.body.role).toBe('superadmin');
     adminId = me.body.id as string;
   });
 
@@ -93,15 +96,19 @@ describe('platform admin management (e2e)', () => {
       .send({ email: secondEmail, password: strongPassword, displayName: 'Second' });
     expect(created.status).toBe(201);
     const secondId = created.body.id as string;
+    expect(created.body.role).toBe('admin');
     expect(created.body).not.toHaveProperty('passwordHash');
 
     const listed = await http().get('/api/v1/admin/admins').set(auth);
     expect(listed.status).toBe(200);
-    expect((listed.body as { id: string }[]).map((admin) => admin.id)).toEqual(
-      expect.arrayContaining([adminId, secondId]),
+    expect((listed.body as { id: string; role: string }[]).map((admin) => [admin.id, admin.role])).toEqual(
+      expect.arrayContaining([
+        [adminId, 'superadmin'],
+        [secondId, 'admin'],
+      ]),
     );
 
-    // The last active admin cannot disable themselves or leave zero active admins.
+    // The superadmin cannot disable themselves.
     const selfDisable = await http()
       .patch(`/api/v1/admin/admins/${adminId}/status`)
       .set(auth)
@@ -109,11 +116,29 @@ describe('platform admin management (e2e)', () => {
     expect(selfDisable.status).toBe(400);
 
     // Sign in as the second admin directly (bypassing the sign-in IP throttle for setup).
-    const secondToken = (await app.get(AdminAuthService).signIn({ email: secondEmail, password: strongPassword }))
-      .accessToken;
+    const secondSession = await app
+      .get(AdminAuthService)
+      .signIn({ email: secondEmail, password: strongPassword });
+    expect(secondSession.user.role).toBe('admin');
+    const secondToken = secondSession.accessToken;
     expect(
       (await http().get('/api/v1/admin/auth/me').set('Authorization', `Bearer ${secondToken}`)).status,
     ).toBe(200);
+    // A regular admin cannot manage other admins (listing, creating, resetting).
+    const secondAuth = { Authorization: `Bearer ${secondToken}` };
+    const forbiddenList = await http().get('/api/v1/admin/admins').set(secondAuth);
+    expect(forbiddenList.status).toBe(403);
+    expect(forbiddenList.body).toMatchObject({ code: 'ADMIN_FORBIDDEN' });
+    const forbiddenCreate = await http()
+      .post('/api/v1/admin/admins')
+      .set(secondAuth)
+      .send({ email: 'third@example.com', password: strongPassword });
+    expect(forbiddenCreate.status).toBe(403);
+    const forbiddenReset = await http()
+      .post(`/api/v1/admin/admins/${adminId}/reset-password`)
+      .set(secondAuth)
+      .send({ password: 'Another-Strong-2026!' });
+    expect(forbiddenReset.status).toBe(403);
 
     // Disabling bumps tokenVersion, so the existing JWT is rejected immediately.
     const disabled = await http()
@@ -139,18 +164,33 @@ describe('platform admin management (e2e)', () => {
       .send({ password: 'Another-Strong-2026!' });
     expect(reset.status).toBe(201);
 
-    // Five consecutive failures lock the account; even the right password is rejected with 429.
+    // Failures always answer 401 (no lockout oracle / targeted DoS). A correct password still
+    // works while locked and clears the failure state.
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const failed = await http()
         .post('/api/v1/admin/auth/sign-in')
         .send({ email: secondEmail, password: 'Wrong-Password-123!' });
-      expect(failed.status).toBe(attempt === 5 ? 429 : 401);
+      expect(failed.status).toBe(401);
+      expect(failed.body).not.toHaveProperty('code');
     }
-    const locked = await http()
+    const unknown = await http()
+      .post('/api/v1/admin/auth/sign-in')
+      .send({ email: 'nobody@example.com', password: 'Another-Strong-2026!' });
+    expect(unknown.status).toBe(401);
+    const lockedRow = await pool.query(
+      'SELECT locked_until FROM platform_admins WHERE id = $1',
+      [secondId],
+    );
+    expect(lockedRow.rows[0].locked_until).not.toBeNull();
+    const correctWhileLocked = await http()
       .post('/api/v1/admin/auth/sign-in')
       .send({ email: secondEmail, password: 'Another-Strong-2026!' });
-    expect(locked.status).toBe(429);
-    expect(locked.body).toMatchObject({ code: 'ADMIN_ACCOUNT_LOCKED' });
+    expect(correctWhileLocked.status).toBe(200);
+    const cleared = await pool.query(
+      'SELECT failed_login_attempts, locked_until FROM platform_admins WHERE id = $1',
+      [secondId],
+    );
+    expect(cleared.rows[0]).toEqual({ failed_login_attempts: 0, locked_until: null });
 
     // Changing the current admin password returns a fresh token and invalidates the old one.
     const weakChange = await http()
@@ -170,6 +210,56 @@ describe('platform admin management (e2e)', () => {
     expect(
       (await http().get('/api/v1/admin/auth/me').set('Authorization', `Bearer ${changed.body.accessToken}`)).status,
     ).toBe(200);
+
+    // Governance actions are audited in platform_audit_events.
+    const auditRows = await pool.query(
+      'SELECT actor_admin_id, target_admin_id, action, data FROM platform_audit_events ORDER BY created_at, id',
+    );
+    const actions = (auditRows.rows as { action: string; target_admin_id: string }[]).map((row) => row.action);
+    expect(actions).toEqual(
+      expect.arrayContaining([
+        'platform_admin.created',
+        'platform_admin.disabled',
+        'platform_admin.enabled',
+        'platform_admin.password_reset',
+        'platform_admin.password_changed',
+      ]),
+    );
+    expect(
+      (auditRows.rows as { action: string; target_admin_id: string }[]).find(
+        (row) => row.action === 'platform_admin.created',
+      )?.target_admin_id,
+    ).toBe(secondId);
+  });
+
+  it('serializes concurrent mutual superadmin disables so at least one active superadmin remains', async () => {
+    const passwordHash = await new PasswordHasher().hash(ADMIN_PASSWORD);
+    const inserted = await pool.query(
+      'INSERT INTO platform_admins (email, password_hash, display_name, role) VALUES ($1, $2, $3, $4) RETURNING id',
+      ['second-super@example.com', passwordHash, 'Second Super', 'superadmin'],
+    );
+    const secondSuperId = inserted.rows[0].id as string;
+    const secondToken = (
+      await app.get(AdminAuthService).signIn({ email: 'second-super@example.com', password: ADMIN_PASSWORD })
+    ).accessToken;
+
+    const [a, b] = await Promise.all([
+      http()
+        .patch(`/api/v1/admin/admins/${secondSuperId}/status`)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ disabled: true }),
+      http()
+        .patch(`/api/v1/admin/admins/${adminId}/status`)
+        .set('Authorization', `Bearer ${secondToken}`)
+        .send({ disabled: true }),
+    ]);
+    const statuses = [a.status, b.status].sort((x, y) => x - y);
+    expect(statuses[0]).toBe(200);
+    expect([401, 409]).toContain(statuses[1]);
+    const active = await pool.query(
+      "SELECT count(*)::int AS count FROM platform_admins WHERE role = 'superadmin' AND disabled_at IS NULL",
+    );
+    expect(active.rows[0].count).toBeGreaterThanOrEqual(1);
   });
 
   it('rejects tenant tokens and accepts admin tokens on /admin/*', async () => {

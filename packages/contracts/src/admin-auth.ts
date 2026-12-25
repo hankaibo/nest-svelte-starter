@@ -39,10 +39,13 @@ export const adminChangePasswordSchema = z.object({
   newPassword: adminPasswordSchema
 });
 
+export const platformAdminRoleSchema = z.enum(['superadmin', 'admin']);
+
 export const adminUserSchema = z.object({
   id: uuidSchema,
   email: emailSchema,
   displayName: z.string().nullable(),
+  role: platformAdminRoleSchema,
   disabledAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime()
 });
@@ -57,5 +60,6 @@ export type AdminCreateInput = z.infer<typeof adminCreateSchema>;
 export type AdminStatusInput = z.infer<typeof adminStatusSchema>;
 export type AdminResetPasswordInput = z.infer<typeof adminResetPasswordSchema>;
 export type AdminChangePasswordInput = z.infer<typeof adminChangePasswordSchema>;
+export type PlatformAdminRole = z.infer<typeof platformAdminRoleSchema>;
 export type AdminUser = z.infer<typeof adminUserSchema>;
 export type AdminToken = z.infer<typeof adminTokenSchema>;

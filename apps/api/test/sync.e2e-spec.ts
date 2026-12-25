@@ -266,7 +266,8 @@ describe('personal tenant and generic sync (e2e)', () => {
     const conflictRetry = await http().post(`${syncUrl}/push`).set(auth).send({ changes: [staleChange] });
     expect(conflictRetry.body).toEqual(conflict.body);
 
-    // Reusing an idempotency key with a different payload is rejected instead of replaying stale data.
+    // Reusing an idempotency key with a different payload is rejected per item instead of
+    // replaying stale data or failing the whole batch.
     const mismatchedPayload = await http()
       .post(`${syncUrl}/push`)
       .set(auth)
@@ -282,7 +283,13 @@ describe('personal tenant and generic sync (e2e)', () => {
           },
         ],
       });
-    expect(mismatchedPayload.status).toBe(409);
+    expect(mismatchedPayload.status).toBe(200);
+    expect(mismatchedPayload.body.results[0]).toMatchObject({
+      idempotencyKey: 'update-offline-2',
+      status: 'failed',
+      errorCode: 'SYNC_IDEMPOTENCY_CONFLICT',
+      seq: null,
+    });
 
     // Omitting baseVersion on an existing record is treated as a conflict, never an overwrite.
     const missingBaseVersion = await http()
@@ -411,7 +418,7 @@ describe('personal tenant and generic sync (e2e)', () => {
     expect((await http().get(`${base}/sample-items/${recordId}`).set(auth)).body.title).toBe(winnerTitle);
   });
 
-  it('filters resources, paginates with a cursor, rolls back failed batches and isolates tenants', async () => {
+  it('filters resources, paginates with a cursor, isolates failed changes and isolates tenants', async () => {
     const owner = await signIn('apple-sync-batch');
     const tenantId = await createTenant(owner.accessToken, 'MyHospital');
     const base = `/api/v1/tenants/${tenantId}`;
@@ -446,29 +453,8 @@ describe('personal tenant and generic sync (e2e)', () => {
     expect(otherResource.status).toBe(200);
     expect(otherResource.body.changes).toEqual([]);
 
-    const unknown = await http()
-      .post(`${syncUrl}/push`)
-      .set(auth)
-      .send({
-        changes: [
-          {
-            idempotencyKey: 'unknown-1',
-            resource: 'unknown_resource',
-            recordId: randomUUID(),
-            operation: 'upsert',
-            payload: { title: 'Nope' },
-          },
-        ],
-      });
-    expect(unknown.status).toBe(422);
-    expect(unknown.body).toMatchObject({
-      statusCode: 422,
-      message: 'Validation failed',
-      errors: { resource: 'Unknown sync resource: unknown_resource' },
-    });
-
-    // A failing item in a batch rolls back the earlier valid item too.
-    const rollback = await http()
+    // An unknown resource is isolated to its own failed result; healthy siblings still apply.
+    const mixedBatch = await http()
       .post(`${syncUrl}/push`)
       .set(auth)
       .send({
@@ -478,7 +464,7 @@ describe('personal tenant and generic sync (e2e)', () => {
             resource: 'sample_item',
             recordId: randomUUID(),
             operation: 'upsert',
-            payload: { title: 'Should rollback' },
+            payload: { title: 'Healthy sibling' },
           },
           {
             idempotencyKey: 'batch-unknown-2',
@@ -487,27 +473,78 @@ describe('personal tenant and generic sync (e2e)', () => {
             operation: 'upsert',
             payload: {},
           },
-        ],
-      });
-    expect(rollback.status).toBe(422);
-    const rolledBack = await pool.query("SELECT count(*)::int AS count FROM sample_items WHERE title = 'Should rollback'");
-    expect(rolledBack.rows[0].count).toBe(0);
-
-    const emptyPayload = await http()
-      .post(`${syncUrl}/push`)
-      .set(auth)
-      .send({
-        changes: [
           {
-            idempotencyKey: 'invalid-payload-1',
+            idempotencyKey: 'batch-invalid-3',
             resource: 'sample_item',
             recordId: randomUUID(),
             operation: 'upsert',
             payload: { title: '' },
           },
+          {
+            idempotencyKey: 'batch-valid-4',
+            resource: 'sample_item',
+            recordId: randomUUID(),
+            operation: 'upsert',
+            payload: { title: 'Healthy after bad items' },
+          },
         ],
       });
-    expect(emptyPayload.status).toBe(422);
+    expect(mixedBatch.status).toBe(200);
+    expect(mixedBatch.body.results.map((result: { status: string }) => result.status)).toEqual([
+      'applied',
+      'failed',
+      'failed',
+      'applied',
+    ]);
+    expect(mixedBatch.body.results[1]).toMatchObject({
+      idempotencyKey: 'batch-unknown-2',
+      status: 'failed',
+      errorCode: 'validation_failed',
+    });
+    expect(mixedBatch.body.results[2]).toMatchObject({
+      idempotencyKey: 'batch-invalid-3',
+      status: 'failed',
+      errorCode: 'validation_failed',
+      seq: null,
+    });
+    const healthyCount = await pool.query(
+      "SELECT count(*)::int AS count FROM sample_items WHERE title IN ('Healthy sibling', 'Healthy after bad items')",
+    );
+    expect(healthyCount.rows[0].count).toBe(2);
+
+    // Reusing an idempotency key with a different payload is a failed item, not a poisoned batch.
+    const poisonBatch = await http()
+      .post(`${syncUrl}/push`)
+      .set(auth)
+      .send({
+        changes: [
+          {
+            idempotencyKey: 'batch-valid-1',
+            resource: 'sample_item',
+            recordId: randomUUID(),
+            operation: 'upsert',
+            payload: { title: 'Reused key, different payload' },
+          },
+          {
+            idempotencyKey: 'batch-after-poison',
+            resource: 'sample_item',
+            recordId: randomUUID(),
+            operation: 'upsert',
+            payload: { title: 'Applied after idempotency conflict' },
+          },
+        ],
+      });
+    expect(poisonBatch.status).toBe(200);
+    expect(poisonBatch.body.results[0]).toMatchObject({
+      idempotencyKey: 'batch-valid-1',
+      status: 'failed',
+      errorCode: 'SYNC_IDEMPOTENCY_CONFLICT',
+    });
+    expect(poisonBatch.body.results[1]).toMatchObject({ status: 'applied' });
+    const afterPoison = await pool.query(
+      "SELECT count(*)::int AS count FROM sample_items WHERE title = 'Applied after idempotency conflict'",
+    );
+    expect(afterPoison.rows[0].count).toBe(1);
 
     // Another tenant cannot read or write this tenant's sync stream or records.
     const stranger = await signIn('apple-sync-stranger');
@@ -534,7 +571,12 @@ describe('personal tenant and generic sync (e2e)', () => {
           },
         ],
       });
-    expect(foreignDelete.status).toBe(409);
+    expect(foreignDelete.status).toBe(200);
+    expect(foreignDelete.body.results[0]).toMatchObject({
+      idempotencyKey: 'cross-tenant-delete',
+      status: 'failed',
+      errorCode: 'conflict',
+    });
     expect(
       (await pool.query('SELECT count(*)::int AS count FROM sample_items WHERE id = $1', [existing.rows[0].id]))
         .rows[0].count,

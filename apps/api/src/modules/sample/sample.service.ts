@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { Outbox } from '@nestjs/outbox';
 import type {
@@ -47,7 +48,15 @@ export class SampleService {
     const tenantId = requireTenantId(membership);
     const userId = membership!.userId;
     const row = await this.db.transaction(async (tx) => {
-      const created = await this.repository.create(tenantId, userId, dto, tx);
+      // Reserve the record lock up front so REST writes and sync pushes acquire locks in the
+      // same order (advisory record lock -> business row) and cannot deadlock each other.
+      const id = randomUUID();
+      await this.sync.lockRecord(tx, {
+        tenantId,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: id,
+      });
+      const created = await this.repository.create(tenantId, userId, dto, tx, id);
       await this.outbox.add(tx, {
         topic: SAMPLE_CREATED_TOPIC,
         key: created.id,
@@ -93,6 +102,11 @@ export class SampleService {
     const tenantId = requireTenantId(membership);
     const userId = membership!.userId;
     const row = await this.db.transaction(async (tx) => {
+      await this.sync.lockRecord(tx, {
+        tenantId,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: id,
+      });
       const updated = await this.repository.update(tenantId, id, patch, tx);
       if (!updated) return null;
       await this.sync.record(tx, {
@@ -113,6 +127,11 @@ export class SampleService {
     const tenantId = requireTenantId(membership);
     const userId = membership!.userId;
     const row = await this.db.transaction(async (tx) => {
+      await this.sync.lockRecord(tx, {
+        tenantId,
+        resource: SAMPLE_SYNC_RESOURCE,
+        recordId: id,
+      });
       const deleted = await this.repository.remove(tenantId, id, tx);
       if (!deleted) return null;
       await this.sync.record(tx, {

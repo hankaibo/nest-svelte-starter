@@ -1,4 +1,5 @@
 export * from './platform-admins.js';
+export * from './platform-audit-events.js';
 export * from './users.js';
 export * from './plans.js';
 export * from './tenants.js';

@@ -7,6 +7,10 @@ const APPLE_TOKEN_URL = 'https://appleid.apple.com/auth/token';
 const APPLE_REVOKE_URL = 'https://appleid.apple.com/auth/revoke';
 const APPLE_ISSUER = 'https://appleid.apple.com';
 const CLIENT_SECRET_TTL_SECONDS = 300;
+const APPLE_REQUEST_TIMEOUT_MS = 10_000;
+
+/** Errors from Apple that mean the grant/token is already gone, so revocation is complete. */
+const ALREADY_REVOKED_ERRORS = new Set(['invalid_grant', 'invalid_token']);
 
 export interface AppleClientSecretInput {
   clientId: string;
@@ -37,15 +41,50 @@ export function buildAppleClientSecret(input: AppleClientSecretInput): string {
   return `${signingInput}.${base64url(signature)}`;
 }
 
-export type AppleRevocationOutcome = 'revoked' | 'skipped';
+export type AppleRevocationOutcome = 'revoked' | 'already_revoked' | 'skipped';
+
+export type AppleRevocationRetryCredential =
+  | { kind: 'authorization_code'; value: string }
+  | { kind: 'refresh_token'; value: string }
+  | { kind: 'access_token'; value: string };
 
 /**
- * Best-effort Sign in with Apple grant revocation on account deletion.
+ * Apple's availability (timeout, 5xx, 429, network) must not block account deletion. The caller
+ * can persist the carried credential (encrypted) and retry revocation asynchronously.
+ */
+export class AppleRevocationTransientError extends Error {
+  constructor(
+    message: string,
+    readonly credential: AppleRevocationRetryCredential,
+  ) {
+    super(message);
+    this.name = 'AppleRevocationTransientError';
+  }
+}
+
+/** Non-retryable Apple error (e.g. invalid_client); deletion proceeds and the failure is logged. */
+export class AppleRevocationPermanentError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AppleRevocationPermanentError';
+  }
+}
+
+interface AppleFormResponse {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const isTransientStatus = (status: number): boolean => status === 429 || status >= 500;
+
+/**
+ * Sign in with Apple grant revocation on account deletion.
  *
- * Apple only lets a server revoke a grant it can authenticate as: the iOS client sends the
- * short-lived `authorizationCode` from the Sign in with Apple sheet, which we exchange for an
- * Apple refresh token and revoke immediately. When `APPLE_TEAM_ID`/`APPLE_KEY_ID`/
- * `APPLE_PRIVATE_KEY` are not configured the step is skipped (local + test default).
+ * The iOS client sends the short-lived `authorizationCode` from the Sign in with Apple sheet,
+ * which we exchange for an Apple refresh token and revoke. `invalid_grant`/`invalid_token` mean
+ * the grant is already gone and count as success. Transient failures carry the credential (an
+ * already-exchanged refresh token when available, otherwise the authorization code) so the
+ * account can be deleted immediately and revocation retried from the outbox.
  */
 @Injectable()
 export class AppleTokenRevoker {
@@ -65,6 +104,48 @@ export class AppleTokenRevoker {
       );
       return 'skipped';
     }
+    const { clientId, clientSecret } = this.credentials();
+
+    const exchange = await this.formRequest(APPLE_TOKEN_URL, {
+      client_id: clientId,
+      client_secret: clientSecret,
+      code: authorizationCode,
+      grant_type: 'authorization_code',
+    });
+    if (!exchange.body.ok) {
+      return this.handleAppleError(
+        exchange,
+        'token exchange',
+        { kind: 'authorization_code', value: authorizationCode },
+      );
+    }
+    const refreshToken = typeof exchange.body.refresh_token === 'string' ? exchange.body.refresh_token : null;
+    const accessToken = typeof exchange.body.access_token === 'string' ? exchange.body.access_token : null;
+    if (refreshToken) {
+      return this.revokeToken(refreshToken, 'refresh_token', clientId, clientSecret);
+    }
+    if (accessToken) {
+      return this.revokeToken(accessToken, 'access_token', clientId, clientSecret);
+    }
+    throw new AppleRevocationPermanentError(
+      'Apple token exchange returned neither refresh_token nor access_token',
+    );
+  }
+
+  /**
+   * Retries revocation using a credential previously saved by the outbox. An authorization code
+   * may already be expired; Apple then returns `invalid_grant`, which counts as done.
+   */
+  async retryRevokeCredential(credential: AppleRevocationRetryCredential): Promise<AppleRevocationOutcome> {
+    if (!this.isConfigured()) return 'skipped';
+    if (credential.kind === 'authorization_code') {
+      return this.revokeAuthorizationCode(credential.value);
+    }
+    const { clientId, clientSecret } = this.credentials();
+    return this.revokeToken(credential.value, credential.kind, clientId, clientSecret);
+  }
+
+  private credentials(): { clientId: string; clientSecret: string } {
     const apple = this.configService.get('app.apple', { infer: true });
     const revocation = apple.revocation!;
     const clientId = apple.clientIds[0]!;
@@ -74,46 +155,75 @@ export class AppleTokenRevoker {
       keyId: revocation.keyId,
       privateKeyPem: revocation.privateKeyPem,
     });
-
-    const grant = await this.postForm(APPLE_TOKEN_URL, {
-      client_id: clientId,
-      client_secret: clientSecret,
-      code: authorizationCode,
-      grant_type: 'authorization_code',
-    });
-    const refreshToken = typeof grant.refresh_token === 'string' ? grant.refresh_token : null;
-    const accessToken = typeof grant.access_token === 'string' ? grant.access_token : null;
-    const token = refreshToken ?? accessToken;
-    if (!token) {
-      throw new Error('Apple token exchange returned neither refresh_token nor access_token');
-    }
-
-    const revoked = await fetch(APPLE_REVOKE_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        client_id: clientId,
-        client_secret: clientSecret,
-        token,
-        token_type_hint: refreshToken ? 'refresh_token' : 'access_token',
-      }),
-    });
-    if (!revoked.ok) {
-      throw new Error(`Apple token revocation failed with status ${revoked.status}`);
-    }
-    return 'revoked';
+    return { clientId, clientSecret };
   }
 
-  private async postForm(url: string, fields: Record<string, string>): Promise<Record<string, unknown>> {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(fields),
+  private async revokeToken(
+    token: string,
+    tokenTypeHint: 'refresh_token' | 'access_token',
+    clientId: string,
+    clientSecret: string,
+  ): Promise<AppleRevocationOutcome> {
+    const revocation = await this.formRequest(APPLE_REVOKE_URL, {
+      client_id: clientId,
+      client_secret: clientSecret,
+      token,
+      token_type_hint: tokenTypeHint,
     });
-    if (!response.ok) {
-      throw new Error(`Apple token exchange failed with status ${response.status}`);
+    if (revocation.body.ok) return 'revoked';
+    return this.handleAppleError(
+      revocation,
+      'token revocation',
+      { kind: tokenTypeHint, value: token },
+    );
+  }
+
+  private handleAppleError(
+    response: AppleFormResponse,
+    stage: string,
+    retryCredential: AppleRevocationRetryCredential,
+  ): AppleRevocationOutcome {
+    const appleError = typeof response.body.error === 'string' ? response.body.error : null;
+    if (appleError && ALREADY_REVOKED_ERRORS.has(appleError)) {
+      return 'already_revoked';
     }
-    const body = (await response.json()) as unknown;
-    return body && typeof body === 'object' ? (body as Record<string, unknown>) : {};
+    if (isTransientStatus(response.status) || appleError === 'server_error' || appleError === 'temporarily_unavailable') {
+      throw new AppleRevocationTransientError(
+        `Apple ${stage} temporarily failed (status=${response.status}, error=${appleError ?? 'unknown'})`,
+        retryCredential,
+      );
+    }
+    throw new AppleRevocationPermanentError(
+      `Apple ${stage} failed (status=${response.status}, error=${appleError ?? 'unknown'})`,
+    );
+  }
+
+  private async formRequest(url: string, fields: Record<string, string>): Promise<AppleFormResponse> {
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(fields),
+        signal: AbortSignal.timeout(APPLE_REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      const reason = error instanceof Error ? error.name : 'network_error';
+      const credentialKind =
+        url === APPLE_TOKEN_URL ? 'authorization_code' : fields.token_type_hint === 'access_token' ? 'access_token' : 'refresh_token';
+      const credentialValue = url === APPLE_TOKEN_URL ? (fields.code ?? '') : (fields.token ?? '');
+      throw new AppleRevocationTransientError(`Apple request failed (${reason})`, {
+        kind: credentialKind,
+        value: credentialValue,
+      });
+    }
+    let body: Record<string, unknown> = {};
+    try {
+      const parsed = (await response.json()) as unknown;
+      if (parsed && typeof parsed === 'object') body = parsed as Record<string, unknown>;
+    } catch {
+      // Non-JSON error pages are treated as an unknown Apple error below.
+    }
+    return { status: response.status, body: { ...body, ok: response.ok } };
   }
 }

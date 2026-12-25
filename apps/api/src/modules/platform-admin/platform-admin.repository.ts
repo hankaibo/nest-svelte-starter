@@ -1,21 +1,42 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { asc, eq, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
-import type { DrizzleDb } from '@core/database/database.js';
-import { platformAdmins, type PlatformAdminRow } from '@core/database/schema/index.js';
+import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
+import {
+  platformAdmins,
+  platformAuditEvents,
+  type PlatformAdminRow,
+} from '@core/database/schema/index.js';
 
 export interface CreatePlatformAdminValues {
   email: string;
   passwordHash: string;
   displayName: string | null;
+  role?: 'superadmin' | 'admin';
+}
+
+export interface PlatformAuditEntry {
+  actorAdminId: string;
+  targetAdminId: string;
+  action: string;
+  data?: Record<string, unknown>;
 }
 
 @Injectable()
 export class PlatformAdminRepository {
   constructor(@Inject(DRIZZLE) private readonly db: DrizzleDb) {}
 
-  async findByEmail(email: string): Promise<PlatformAdminRow | null> {
-    const [row] = await this.db
+  transaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    return this.db.transaction(fn);
+  }
+
+  /** Serializes admin governance writes so concurrent disables cannot leave zero active admins. */
+  async lockGovernance(conn: DbExecutor): Promise<void> {
+    await conn.execute(sql`SELECT pg_advisory_xact_lock(hashtext('platform-admins:governance'))`);
+  }
+
+  async findByEmail(email: string, conn: DbExecutor = this.db): Promise<PlatformAdminRow | null> {
+    const [row] = await conn
       .select()
       .from(platformAdmins)
       .where(eq(platformAdmins.email, email.toLowerCase()))
@@ -23,8 +44,13 @@ export class PlatformAdminRepository {
     return row ?? null;
   }
 
-  async findById(id: string): Promise<PlatformAdminRow | null> {
-    const [row] = await this.db.select().from(platformAdmins).where(eq(platformAdmins.id, id)).limit(1);
+  async findById(id: string, conn: DbExecutor = this.db): Promise<PlatformAdminRow | null> {
+    const [row] = await conn.select().from(platformAdmins).where(eq(platformAdmins.id, id)).limit(1);
+    return row ?? null;
+  }
+
+  async lockById(conn: DbExecutor, id: string): Promise<PlatformAdminRow | null> {
+    const [row] = await conn.select().from(platformAdmins).where(eq(platformAdmins.id, id)).for('update');
     return row ?? null;
   }
 
@@ -32,16 +58,19 @@ export class PlatformAdminRepository {
     return this.db.select().from(platformAdmins).orderBy(asc(platformAdmins.createdAt), asc(platformAdmins.id));
   }
 
-  async countActive(): Promise<number> {
-    const [row] = await this.db
+  async countActive(conn: DbExecutor = this.db, role?: 'superadmin' | 'admin'): Promise<number> {
+    const condition = role
+      ? and(isNull(platformAdmins.disabledAt), eq(platformAdmins.role, role))
+      : isNull(platformAdmins.disabledAt);
+    const [row] = await conn
       .select({ count: sql<number>`count(*)::int` })
       .from(platformAdmins)
-      .where(isNull(platformAdmins.disabledAt));
+      .where(condition);
     return Number(row?.count ?? 0);
   }
 
-  async create(values: CreatePlatformAdminValues): Promise<PlatformAdminRow> {
-    const [row] = await this.db.insert(platformAdmins).values(values).returning();
+  async create(values: CreatePlatformAdminValues, conn: DbExecutor = this.db): Promise<PlatformAdminRow> {
+    const [row] = await conn.insert(platformAdmins).values(values).returning();
     return row!;
   }
 
@@ -78,8 +107,12 @@ export class PlatformAdminRepository {
   }
 
   /** Sets the password, clears lockout counters and invalidates every issued admin JWT. */
-  async updatePassword(id: string, passwordHash: string): Promise<PlatformAdminRow | null> {
-    const [row] = await this.db
+  async updatePassword(
+    id: string,
+    passwordHash: string,
+    conn: DbExecutor = this.db,
+  ): Promise<PlatformAdminRow | null> {
+    const [row] = await conn
       .update(platformAdmins)
       .set({
         passwordHash,
@@ -94,8 +127,12 @@ export class PlatformAdminRepository {
   }
 
   /** Enables/disables an admin and bumps tokenVersion so existing JWTs stop working immediately. */
-  async setDisabled(id: string, disabled: boolean): Promise<PlatformAdminRow | null> {
-    const [row] = await this.db
+  async setDisabled(
+    id: string,
+    disabled: boolean,
+    conn: DbExecutor = this.db,
+  ): Promise<PlatformAdminRow | null> {
+    const [row] = await conn
       .update(platformAdmins)
       .set({
         disabledAt: disabled ? new Date() : null,
@@ -105,5 +142,14 @@ export class PlatformAdminRepository {
       .where(eq(platformAdmins.id, id))
       .returning();
     return row ?? null;
+  }
+
+  async recordAudit(conn: DbExecutor, entry: PlatformAuditEntry): Promise<void> {
+    await conn.insert(platformAuditEvents).values({
+      actorAdminId: entry.actorAdminId,
+      targetAdminId: entry.targetAdminId,
+      action: entry.action,
+      data: entry.data ?? {},
+    });
   }
 }

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { and, asc, desc, eq, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, lt, sql } from 'drizzle-orm';
 import { DRIZZLE } from '@core/database/database.module.js';
 import type { DbExecutor, DrizzleDb } from '@core/database/database.js';
 import {
@@ -42,6 +42,7 @@ export interface UsageEventValues {
   provider: string | null;
   model: string | null;
   status: string;
+  reservedTokens: number;
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -180,6 +181,55 @@ export class AiRepository {
     return row!;
   }
 
+  /** Reserves an event row in the same transaction as `reserveCall`, before the provider runs. */
+  async insertPendingUsageEvent(
+    conn: DbExecutor,
+    values: Omit<UsageEventValues, 'status' | 'inputTokens' | 'outputTokens' | 'totalTokens' | 'latencyMs' | 'errorCode'>,
+  ): Promise<AiUsageEventRow> {
+    const [row] = await conn
+      .insert(aiUsageEvents)
+      .values({
+        ...values,
+        status: 'pending',
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+        latencyMs: null,
+        errorCode: null,
+      })
+      .returning();
+    return row!;
+  }
+
+  async findStalePendingUsageEvents(olderThan: Date, limit: number): Promise<AiUsageEventRow[]> {
+    return this.db
+      .select()
+      .from(aiUsageEvents)
+      .where(and(eq(aiUsageEvents.status, 'pending'), lt(aiUsageEvents.createdAt, olderThan)))
+      .orderBy(asc(aiUsageEvents.createdAt))
+      .limit(limit);
+  }
+
+  async updateUsageEvent(
+    conn: DbExecutor,
+    id: string,
+    values: {
+      status: string;
+      inputTokens: number;
+      outputTokens: number;
+      totalTokens: number;
+      latencyMs: number | null;
+      errorCode: string | null;
+    },
+  ): Promise<boolean> {
+    const updated = await conn
+      .update(aiUsageEvents)
+      .set(values)
+      .where(and(eq(aiUsageEvents.id, id), eq(aiUsageEvents.status, 'pending')))
+      .returning({ id: aiUsageEvents.id });
+    return updated.length > 0;
+  }
+
   /**
    * Locks the tenant's monthly total row, checks token/call quotas, then reserves one call and a
    * token budget before the provider is invoked. All concurrent calls for a tenant serialize here,
@@ -293,6 +343,52 @@ export class AiRepository {
           eq(aiUsageCounters.feature, '*'),
         ),
       );
+  }
+
+  /**
+   * Releases a reservation whose reconciliation never landed: removes the reserved tokens from
+   * the `'*'` row and records one feature call with zero tokens (actual usage is unknown).
+   */
+  async releaseStaleReservation(
+    conn: DbExecutor,
+    input: {
+      tenantId: string;
+      period: string;
+      feature: string;
+      reservedTokens: number;
+    },
+  ): Promise<void> {
+    await conn
+      .update(aiUsageCounters)
+      .set({
+        totalTokens: sql`GREATEST(0, ${aiUsageCounters.totalTokens} - ${input.reservedTokens})`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(aiUsageCounters.tenantId, input.tenantId),
+          eq(aiUsageCounters.period, input.period),
+          eq(aiUsageCounters.feature, '*'),
+        ),
+      );
+    await conn
+      .insert(aiUsageCounters)
+      .values({
+        tenantId: input.tenantId,
+        period: input.period,
+        feature: input.feature,
+        calls: 1,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+      })
+      .onConflictDoUpdate({
+        target: [aiUsageCounters.tenantId, aiUsageCounters.period, aiUsageCounters.feature],
+        set: {
+          calls: sql`${aiUsageCounters.calls} + 1`,
+          updatedAt: new Date(),
+        },
+      });
   }
 
   async findMonthUsage(tenantId: string, period: string, conn: DbExecutor = this.db): Promise<MonthUsage> {

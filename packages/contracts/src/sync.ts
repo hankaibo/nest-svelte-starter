@@ -57,13 +57,21 @@ export const syncPushResultSchema = z.object({
   resource: z.string(),
   recordId: uuidSchema,
   operation: syncOperationSchema,
-  status: z.enum(['applied', 'conflict']),
-  /** Server version after the change, or the current server version on conflict. */
+  /**
+   * `failed` isolates one rejected change (idempotency-key reuse, unknown resource or a
+   * business validation error) without blocking the other changes in the batch.
+   */
+  status: z.enum(['applied', 'conflict', 'failed']),
+  /** Server version after the change, or the current server version on conflict; `0` on failure. */
   version: z.number().int().min(0),
-  /** Change-feed cursor for an applied mutation; `null` for a conflict. */
+  /** Change-feed cursor for an applied mutation; `null` for a conflict or failure. */
   seq: z.string().regex(/^\d+$/).nullable(),
-  /** Applied snapshot (`null` for deletes) or the current server snapshot on conflict. */
+  /** Applied snapshot (`null` for deletes), server snapshot on conflict, `null` on failure. */
   payload: z.unknown(),
+  /** Machine-readable failure code; `null` for applied/conflict. */
+  errorCode: z.string().nullable(),
+  /** Safe failure message for the client; `null` for applied/conflict. */
+  errorMessage: z.string().nullable(),
 });
 export type SyncPushResult = z.infer<typeof syncPushResultSchema>;
 

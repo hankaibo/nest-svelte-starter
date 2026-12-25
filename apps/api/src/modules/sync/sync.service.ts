@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
-  ConflictException,
+  HttpException,
+  HttpStatus,
   Inject,
   Injectable,
   UnprocessableEntityException,
@@ -11,6 +12,7 @@ import {
   type SyncChangeList,
   type SyncOperation,
   type SyncPullQuery,
+  type SyncPushChange,
   type SyncPushInput,
   type SyncPushResponse,
   type SyncPushResult,
@@ -53,6 +55,65 @@ const hashSyncChange = (change: SyncPushInput['changes'][number]): string =>
       ),
     )
     .digest('hex');
+
+const failedResult = (
+  change: SyncPushChange,
+  errorCode: string,
+  errorMessage: string,
+): SyncPushResult => ({
+  idempotencyKey: change.idempotencyKey,
+  resource: change.resource,
+  recordId: change.recordId,
+  operation: change.operation,
+  status: 'failed',
+  version: 0,
+  seq: null,
+  payload: null,
+  errorCode,
+  errorMessage,
+});
+
+const defaultErrorCode = (status: number): string => {
+  switch (status) {
+    case HttpStatus.BAD_REQUEST:
+      return 'bad_request';
+    case HttpStatus.FORBIDDEN:
+      return 'forbidden';
+    case HttpStatus.NOT_FOUND:
+      return 'not_found';
+    case HttpStatus.CONFLICT:
+      return 'conflict';
+    case HttpStatus.UNPROCESSABLE_ENTITY:
+      return 'validation_failed';
+    default:
+      return `http_${status}`;
+  }
+};
+
+const describeClientError = (error: HttpException): { errorCode: string; errorMessage: string } => {
+  const status = error.getStatus();
+  const body = error.getResponse();
+  if (typeof body === 'string') {
+    return { errorCode: defaultErrorCode(status), errorMessage: body };
+  }
+  const record = body as Record<string, unknown>;
+  const errorCode =
+    typeof record.code === 'string' && record.code.length > 0
+      ? record.code
+      : defaultErrorCode(status);
+  let errorMessage = error.message;
+  if (typeof record.message === 'string') {
+    errorMessage = record.message;
+  } else if (Array.isArray(record.message)) {
+    errorMessage = record.message.filter((item): item is string => typeof item === 'string').join('; ');
+  } else if (!errorMessage && record.errors && typeof record.errors === 'object') {
+    const first = Object.values(record.errors as Record<string, unknown>).find(
+      (value): value is string => typeof value === 'string',
+    );
+    if (first) errorMessage = first;
+  }
+  return { errorCode, errorMessage: errorMessage || 'Sync change rejected' };
+};
 
 @Injectable()
 export class SyncService {
@@ -97,14 +158,26 @@ export class SyncService {
   }
 
   /**
-   * Applies a batch atomically. Idempotency results and version checks are stored in the same
-   * transaction as the business writes; any handler failure rolls the whole batch back.
+   * Applies each change in its own transaction and reports a result per change.
+   *
+   * Isolating changes means one rejected operation (idempotency-key reuse, unknown resource,
+   * validation error, cross-tenant conflict) comes back as `status: 'failed'` with its
+   * `idempotencyKey`, while the healthy changes in the same batch still commit and the client
+   * can quarantine just the failing operation. Unexpected server/DB errors still throw so the
+   * client can retry the whole batch.
    */
   async push(membership: Membership, input: SyncPushInput): Promise<SyncPushResponse> {
-    const results = await this.db.transaction(async (tx) => {
-      const applied: SyncPushResult[] = [];
-      for (const change of input.changes) {
-        const requestHash = hashSyncChange(change);
+    const results: SyncPushResult[] = [];
+    for (const change of input.changes) {
+      results.push(await this.pushOne(membership, change));
+    }
+    return { results };
+  }
+
+  private async pushOne(membership: Membership, change: SyncPushChange): Promise<SyncPushResult> {
+    const requestHash = hashSyncChange(change);
+    try {
+      return await this.db.transaction(async (tx) => {
         // Serialize concurrent retries of the same idempotency key so the second sees the cache.
         await this.repository.lockKey(
           tx,
@@ -118,10 +191,13 @@ export class SyncService {
             cached.response.operation !== change.operation ||
             (cached.requestHash !== null && cached.requestHash !== requestHash)
           ) {
-            throw new ConflictException('Idempotency key already used for a different change');
+            return failedResult(
+              change,
+              'SYNC_IDEMPOTENCY_CONFLICT',
+              'Idempotency key already used for a different change',
+            );
           }
-          applied.push(cached.response);
-          continue;
+          return cached.response;
         }
 
         const handler = this.registry.require(change.resource);
@@ -157,6 +233,8 @@ export class SyncService {
             version: currentVersion,
             seq: null,
             payload: currentPayload,
+            errorCode: null,
+            errorMessage: null,
           };
           await this.repository.insertMutation(tx, {
             tenantId: membership.tenantId,
@@ -167,8 +245,7 @@ export class SyncService {
             requestHash,
             response: conflict,
           });
-          applied.push(conflict);
-          continue;
+          return conflict;
         }
 
         const outcome = await handler.apply(tx, {
@@ -199,6 +276,8 @@ export class SyncService {
           version: recorded.version,
           seq: recorded.seq.toString(),
           payload,
+          errorCode: null,
+          errorMessage: null,
         };
         await this.repository.insertMutation(tx, {
           tenantId: membership.tenantId,
@@ -209,11 +288,17 @@ export class SyncService {
           requestHash,
           response: result,
         });
-        applied.push(result);
+        return result;
+      });
+    } catch (error) {
+      // Per-change 4xx errors are business rejections: roll back only this change and return it
+      // as a failed result. 5xx/DB/network errors propagate so the whole request can be retried.
+      if (error instanceof HttpException && error.getStatus() < 500) {
+        const { errorCode, errorMessage } = describeClientError(error);
+        return failedResult(change, errorCode, errorMessage);
       }
-      return applied;
-    });
-    return { results };
+      throw error;
+    }
   }
 
   private parseResources(value: string | undefined): string[] {

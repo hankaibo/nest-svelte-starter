@@ -22,6 +22,7 @@ describe('iOS SaaS scaffold schema', () => {
       'memberships',
       'plans',
       'platform_admins',
+      'platform_audit_events',
       'refresh_tokens',
       'sample_items',
       'sync_changes',
@@ -41,12 +42,21 @@ describe('iOS SaaS scaffold schema', () => {
       'email',
       'passwordHash',
       'displayName',
+      'role',
       'disabledAt',
       'failedLoginAttempts',
       'lockedUntil',
       'tokenVersion',
       'createdAt',
       'updatedAt',
+    ]);
+    expect(Object.keys(getTableColumns(schema.platformAuditEvents))).toEqual([
+      'id',
+      'actorAdminId',
+      'targetAdminId',
+      'action',
+      'data',
+      'createdAt',
     ]);
     expect(Object.keys(getTableColumns(schema.tenants))).toContain('slug');
     expect(Object.keys(getTableColumns(schema.tenants))).toContain('kind');
@@ -129,6 +139,7 @@ describe('iOS SaaS scaffold schema', () => {
       'provider',
       'model',
       'status',
+      'reservedTokens',
       'inputTokens',
       'outputTokens',
       'totalTokens',

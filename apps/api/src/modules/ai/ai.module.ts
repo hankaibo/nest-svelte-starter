@@ -8,6 +8,7 @@ import { AiGatewayService } from './ai-gateway.service.js';
 import { AiInfraModule } from './ai-infra.module.js';
 import { AiKeyCipher } from './ai-key-cipher.js';
 import { AiMeterService } from './ai-meter.service.js';
+import { AiUsageMaintenanceService } from './ai-usage-maintenance.service.js';
 import { buildAiModelOptions } from './ai-model.factory.js';
 import { AiRepository } from './ai.repository.js';
 
@@ -38,7 +39,7 @@ import { AiRepository } from './ai.repository.js';
     }),
   ],
   controllers: [AdminAiController],
-  providers: [AiMeterService, AiGatewayService, AiAdminService],
+  providers: [AiMeterService, AiUsageMaintenanceService, AiGatewayService, AiAdminService],
   exports: [AiGatewayService, AiMeterService],
 })
 export class AiGatewayModule {}

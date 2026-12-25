@@ -5,6 +5,7 @@
 	import { auth } from '#lib/auth.svelte.js';
 	import { CONSOLE_TABS, consoleTabHref, parseConsoleTab } from '#lib/admin-console.js';
 	import type { ConsoleTab } from '#lib/admin-console.js';
+	import AdminAccountsPanel from '#lib/components/admin-accounts-panel.svelte';
 	import AdminAiPanel from '#lib/components/admin-ai-panel.svelte';
 	import AdminAuditPanel from '#lib/components/admin-audit-panel.svelte';
 	import AdminFilesPanel from '#lib/components/admin-files-panel.svelte';
@@ -19,6 +20,7 @@
 	import FileStackIcon from '@lucide/svelte/icons/file-stack';
 	import LayoutDashboardIcon from '@lucide/svelte/icons/layout-dashboard';
 	import ScrollTextIcon from '@lucide/svelte/icons/scroll-text';
+	import UserCogIcon from '@lucide/svelte/icons/user-cog';
 
 	const activeTab = $derived(parseConsoleTab(page.url.searchParams.get('tab')));
 
@@ -49,8 +51,10 @@
 		<BotIcon class="size-4 shrink-0" />
 	{:else if id === 'files'}
 		<FileStackIcon class="size-4 shrink-0" />
-	{:else}
+	{:else if id === 'audit'}
 		<ScrollTextIcon class="size-4 shrink-0" />
+	{:else}
+		<UserCogIcon class="size-4 shrink-0" />
 	{/if}
 {/snippet}
 
@@ -80,7 +84,7 @@
 					你好，{auth.user.displayName || auth.user.email}
 				</h1>
 				<p class="mt-1 text-sm text-muted-foreground">
-					开发者后台：租户运营、AI 网关、文件存储与审计事件。
+					开发者后台：租户运营、AI 网关、文件存储、审计事件与管理员账号。
 				</p>
 			</div>
 			<Badge variant="default">平台管理员</Badge>
@@ -124,8 +128,10 @@
 					<AdminAiPanel />
 				{:else if activeTab === 'files'}
 					<AdminFilesPanel />
-				{:else}
+				{:else if activeTab === 'audit'}
 					<AdminAuditPanel />
+				{:else}
+					<AdminAccountsPanel />
 				{/if}
 			</section>
 		</div>

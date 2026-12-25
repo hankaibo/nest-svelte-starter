@@ -20,10 +20,11 @@ export class SampleRepository {
     createdBy: string,
     dto: CreateSampleItemInput,
     conn: SampleExecutor = this.db,
+    id?: string,
   ): Promise<SampleItemRow> {
     const [row] = await conn
       .insert(sampleItems)
-      .values({ tenantId, createdBy, title: dto.title, content: dto.content ?? null })
+      .values({ ...(id ? { id } : {}), tenantId, createdBy, title: dto.title, content: dto.content ?? null })
       .returning();
     return row!;
   }

@@ -24,6 +24,19 @@ export class SyncRecorder {
     private readonly registry: SyncRegistry,
   ) {}
 
+  /**
+   * Acquires the same per-record advisory lock that sync push uses. REST write paths should
+   * call this before updating/deleting the business row so REST and push always lock in the
+   * same order (record advisory lock -> business row) and cannot deadlock each other.
+   */
+  async lockRecord(
+    conn: DbExecutor,
+    input: Pick<RecordSyncChangeInput, 'tenantId' | 'resource' | 'recordId'>,
+  ): Promise<void> {
+    this.registry.require(input.resource);
+    await this.repository.lockRecord(conn, input.tenantId, input.resource, input.recordId);
+  }
+
   async record(conn: DbExecutor, input: RecordSyncChangeInput): Promise<AppendSyncChangeResult> {
     this.registry.require(input.resource);
     return this.repository.appendChange(conn, input);

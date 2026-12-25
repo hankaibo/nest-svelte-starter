@@ -32,7 +32,7 @@ export class FileDeletedHandler {
 
   @OnOutboxMessage(FILE_UPLOAD_EXPIRED_TOPIC, { consumer: 'files-upload-cleanup' })
   async onUploadExpired(payload: FileUploadExpiredPayload, context: OutboxHandlerContext): Promise<void> {
-    await this.filesService.removeKey(payload.key);
+    await this.filesService.removeKeys([payload.key, payload.finalKey]);
     this.logger.log(
       `file.upload_expired handled (message=${context.message.id}, attempt=${context.attempt}): intent=${payload.intentId} key=${payload.key}`,
     );

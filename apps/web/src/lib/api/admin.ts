@@ -2,6 +2,10 @@ import { api } from './client.js';
 import type {
 	AdminAuditLogsResponse,
 	AdminAuditQuery,
+	AdminCreateInput,
+	AdminResetPasswordInput,
+	AdminStatusInput,
+	AdminUser,
 	AdminEventsOverview,
 	AdminFileQuery,
 	AdminFilesResponse,
@@ -171,5 +175,21 @@ export const adminApi = {
 			method: 'PATCH',
 			body: input
 		});
+	},
+
+	listAdmins() {
+		return api<AdminUser[]>('/admin/admins');
+	},
+
+	createAdmin(input: AdminCreateInput) {
+		return api<AdminUser>('/admin/admins', { method: 'POST', body: input });
+	},
+
+	setAdminStatus(id: string, input: AdminStatusInput) {
+		return api<AdminUser>(`/admin/admins/${id}/status`, { method: 'PATCH', body: input });
+	},
+
+	resetAdminPassword(id: string, input: AdminResetPasswordInput) {
+		return api<AdminUser>(`/admin/admins/${id}/reset-password`, { method: 'POST', body: input });
 	}
 };

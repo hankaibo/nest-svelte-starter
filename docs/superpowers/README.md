@@ -27,3 +27,5 @@
 ## 安全与并发加固（2026-12-25）
 
 本轮审计修复没有单独新增 spec，行为约定已直接写入 `README.md` 与 `AGENTS.md`：管理员登录锁定与 `tokenVersion` 失效、强密码策略、seed 密码加固、旧头像平铺路由回查 DB、AI 配额预占/对账、同步记录级 advisory lock 与幂等 `requestHash`、默认端口回退 3000/5173。
+
+2026-12-25 第二轮复核修复同样直接落在文档中：同步 push 改为逐条独立事务并返回 `status: failed` 隔离毒丸（客户端死信、发送前冻结幂等键、REST 先 `lockRecord` 统一锁顺序）；AI 预留预算纳入输入 token 估算并新增 pending 事件与超时预占回收任务；Apple 撤回非阻塞并在临时失败时通过加密 outbox 异步重试；平台管理员新增 `superadmin` 角色、平台审计、事务治理锁、统一 401 登录与管理员治理 UI；新增头像索引、直传 staging→final move 防 TOCTOU、按管理员 ID 限流；迁移 `0010_flippant_jane_foster.sql`。

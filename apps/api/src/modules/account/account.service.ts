@@ -1,11 +1,9 @@
 import {
-  BadGatewayException,
   ConflictException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
-  UnprocessableEntityException,
 } from '@nestjs/common';
 import { TokenService } from '@nestjs/authentication';
 import { Outbox } from '@nestjs/outbox';
@@ -25,15 +23,29 @@ import { EntitlementService } from '@modules/entitlements/entitlement.service.js
 import {
   FILE_DELETED_TOPIC,
   FILE_UPLOAD_EXPIRED_TOPIC,
+  uploadIntentFinalKey,
   type FileDeletedPayload,
   type FileUploadExpiredPayload,
 } from '@modules/files/files.service.js';
 import { AccountExportRegistry } from './account-export.registry.js';
 import { AccountRepository } from './account.repository.js';
-import { AppleTokenRevoker } from './apple-token.revoker.js';
+import { AiKeyCipher } from '@modules/ai/ai-key-cipher.js';
+import {
+  AppleRevocationTransientError,
+  AppleTokenRevoker,
+  type AppleRevocationRetryCredential,
+} from './apple-token.revoker.js';
 
 /** Avatar objects are removed asynchronously through the outbox, like tenant files. */
 export const USER_OBJECTS_DELETED_TOPIC = 'user.objects.deleted';
+
+/** Retries a Sign in with Apple revocation that failed transiently during account deletion. */
+export const APPLE_REVOCATION_RETRY_TOPIC = 'apple.revocation.retry';
+
+export interface AppleRevocationRetryPayload {
+  credentialKind: AppleRevocationRetryCredential['kind'];
+  credentialCiphertext: string;
+}
 
 export interface UserObjectsDeletedPayload {
   userId: string;
@@ -56,6 +68,7 @@ export class AccountService {
     private readonly storage: Storage,
     private readonly outbox: Outbox<DbExecutor>,
     private readonly appleTokenRevoker: AppleTokenRevoker,
+    private readonly keyCipher: AiKeyCipher,
     private readonly exportRegistry: AccountExportRegistry,
   ) {}
 
@@ -174,34 +187,40 @@ export class AccountService {
    * - Shared tenant where caller is the last active owner but other active members remain:
    *   409 `TENANT_TRANSFER_REQUIRED` (promote another owner first); nothing is changed.
    * - Avatar object is removed via `user.objects.deleted`; refresh tokens are revoked.
-   * - When Apple revocation credentials are configured, a fresh `authorizationCode` is required
-   *   and the Sign in with Apple grant is revoked before any account data is deleted. If the
-   *   revocation call fails, the account is left untouched so the client can retry.
+   * - Sign in with Apple revocation is best effort and must never block deletion: `invalid_grant`
+   *   means the grant is already gone, and transient Apple failures (timeout/5xx/429/network) are
+   *   queued to the outbox with the credential encrypted, then retried asynchronously. A missing
+   *   authorization code is logged and deletion proceeds.
    */
   async deleteAccount(userId: string, input: DeleteAccountInput): Promise<void> {
     const user = await this.repository.findUser(userId);
     if (!user) throw new NotFoundException('Account not found');
 
+    let appleRetryCredential: AppleRevocationRetryCredential | null = null;
     if (this.appleTokenRevoker.isConfigured()) {
       const authorizationCode = input.authorizationCode?.trim();
       if (!authorizationCode) {
-        throw new UnprocessableEntityException({
-          statusCode: 422,
-          message: 'A fresh Sign in with Apple authorization code is required to delete this account',
-          code: 'APPLE_AUTHORIZATION_CODE_REQUIRED',
-        });
-      }
-      try {
-        await this.appleTokenRevoker.revokeAuthorizationCode(authorizationCode);
-      } catch (error) {
-        this.logger.error(
-          `Apple token revocation failed before deleting account ${userId}: ${(error as Error).message}`,
+        this.logger.warn(
+          `Account ${userId} deleted without Sign in with Apple revocation: no authorization code supplied`,
         );
-        throw new BadGatewayException({
-          statusCode: 502,
-          message: 'Failed to revoke Sign in with Apple access; account was not deleted',
-          code: 'APPLE_REVOCATION_FAILED',
-        });
+      } else {
+        try {
+          const outcome = await this.appleTokenRevoker.revokeAuthorizationCode(authorizationCode);
+          this.logger.log(`Sign in with Apple revocation for account ${userId}: ${outcome}`);
+        } catch (error) {
+          if (error instanceof AppleRevocationTransientError) {
+            appleRetryCredential = error.credential;
+            this.logger.warn(
+              `Apple token revocation temporarily failed for account ${userId}; queued for retry: ${error.message}`,
+            );
+          } else {
+            this.logger.warn(
+              `Apple token revocation failed for account ${userId}; deletion continues: ${
+                error instanceof Error ? error.message : 'unknown error'
+              }`,
+            );
+          }
+        }
       }
     } else {
       this.logger.warn(
@@ -271,7 +290,12 @@ export class AccountService {
           await this.outbox.add(tx, {
             topic: FILE_UPLOAD_EXPIRED_TOPIC,
             key: `intent:${intent.id}`,
-            payload: { intentId: intent.id, tenantId, key: intent.key } satisfies FileUploadExpiredPayload,
+            payload: {
+              intentId: intent.id,
+              tenantId,
+              key: intent.key,
+              finalKey: uploadIntentFinalKey(intent),
+            } satisfies FileUploadExpiredPayload,
           });
           queuedDeletion = true;
         }
@@ -283,6 +307,17 @@ export class AccountService {
           topic: USER_OBJECTS_DELETED_TOPIC,
           key: `avatar:${userId}`,
           payload: { userId, keys: [user.avatarKey] } satisfies UserObjectsDeletedPayload,
+        });
+        queuedDeletion = true;
+      }
+      if (appleRetryCredential) {
+        await this.outbox.add(tx, {
+          topic: APPLE_REVOCATION_RETRY_TOPIC,
+          key: `apple-revoke:${userId}`,
+          payload: {
+            credentialKind: appleRetryCredential.kind,
+            credentialCiphertext: this.keyCipher.encrypt(appleRetryCredential.value).ciphertext,
+          } satisfies AppleRevocationRetryPayload,
         });
         queuedDeletion = true;
       }

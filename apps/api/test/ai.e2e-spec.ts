@@ -20,6 +20,7 @@ import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
 import { AiGatewayService } from '../src/modules/ai/ai-gateway.service.js';
 import { AiKeyCipher } from '../src/modules/ai/ai-key-cipher.js';
+import { AiMeterService } from '../src/modules/ai/ai-meter.service.js';
 import { AiProviderModelFactory } from '../src/modules/ai/ai-model.factory.js';
 import { aiPeriodOf } from '../src/modules/entitlements/entitlement-quota.js';
 import { AppleIdTokenVerifier } from '../src/modules/tenant-auth/apple-id-token.verifier.js';
@@ -702,6 +703,67 @@ describe('AI gateway, provider admin and usage metering (e2e)', () => {
     const events = await eventsOf(tenantId);
     expect(events.filter((event) => event.status === 'ok')).toHaveLength(3);
     expect(events.filter((event) => event.status === 'quota_denied')).toHaveLength(5);
+  });
+
+  it('reserves estimated input tokens and releases stale pending reservations', async () => {
+    const owner = await signIn('apple-sub-ai-reserve');
+    const tenantId = await createTenant(owner.accessToken, 'Reserve AI');
+    await setQuotaOverrides(tenantId, [
+      { key: 'aiMonthlyTokens', value: 2000 },
+      { key: 'aiMonthlyCalls', value: 10 },
+    ]);
+    fake.calls.length = 0;
+
+    // 8,000 ASCII bytes estimate ~4,000 input tokens + 500 output budget > 2,000 quota, even
+    // though maxOutputTokens alone (500) would have fit.
+    const error = await expectHttpError(
+      gateway.run({
+        tenantId,
+        userId: owner.userId,
+        feature: 'receipt_parse',
+        prompt: 'x'.repeat(8000),
+      }),
+    );
+    expect(error.status).toBe(403);
+    expect(error.body).toMatchObject({ code: 'QUOTA_EXCEEDED', resource: 'aiTokens' });
+    expect(fake.calls).toHaveLength(0);
+    const denied = await eventsOf(tenantId);
+    expect(denied.at(-1)).toMatchObject({ status: 'quota_denied', total_tokens: 0 });
+
+    // A reservation whose reconcile never happened is visible as a pending event and is released
+    // by the stale reservation sweep with matched counters.
+    const meter = app.get(AiMeterService);
+    const reserved = await meter.reserveCall({
+      tenantId,
+      userId: owner.userId,
+      feature: 'receipt_parse',
+      provider: 'Fake Provider',
+      model: 'receipt-model',
+      requestId: 'req-stale',
+      maxTokens: 10_000,
+      maxCalls: 10,
+      reservedTokens: 300,
+    });
+    expect(reserved.reservationId).toEqual(expect.any(String));
+    expect((await eventsOf(tenantId)).find((event) => event.request_id === 'req-stale')).toMatchObject({
+      status: 'pending',
+      total_tokens: 0,
+    });
+    let counters = await countersOf(tenantId);
+    expect(counters.find((row) => row.feature === '*')).toMatchObject({ calls: 1, total_tokens: 300 });
+
+    const released = await meter.finalizeStaleReservations(new Date(Date.now() + 60_000));
+    expect(released).toBe(1);
+    counters = await countersOf(tenantId);
+    expect(counters.find((row) => row.feature === '*')).toMatchObject({
+      calls: 1,
+      input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+    });
+    expect(counters.find((row) => row.feature === 'receipt_parse')).toMatchObject({ calls: 1, total_tokens: 0 });
+    const settled = (await eventsOf(tenantId)).find((event) => event.request_id === 'req-stale');
+    expect(settled).toMatchObject({ status: 'error', error_code: 'reconcile_timeout', total_tokens: 0 });
   });
 
   it('records concurrent calls without losing counter increments', async () => {

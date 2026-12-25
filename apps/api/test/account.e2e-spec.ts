@@ -11,7 +11,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 
 import { AppModule } from '../src/app.module.js';
 import { configureApp } from '../src/bootstrap.js';
-import { AppleTokenRevoker } from '../src/modules/account/apple-token.revoker.js';
+import {
+  AppleRevocationTransientError,
+  AppleTokenRevoker,
+} from '../src/modules/account/apple-token.revoker.js';
 import { AppleIdTokenVerifier } from '../src/modules/tenant-auth/apple-id-token.verifier.js';
 
 const TABLES = [
@@ -357,42 +360,80 @@ describe('account export and deletion (e2e)', () => {
     expect(tenants.body).toEqual([]);
   });
 
-  it('requires and completes Apple revocation before deleting when revocation is configured', async () => {
-    const owner = await signIn('apple-sub-revocation');
+  it('never blocks account deletion on Apple revocation failures and queues transient retries', async () => {
     const revoker = app.get(AppleTokenRevoker);
     const configured = vi.spyOn(revoker, 'isConfigured').mockReturnValue(true);
     const revoke = vi
       .spyOn(revoker, 'revokeAuthorizationCode')
-      .mockRejectedValueOnce(new Error('apple unavailable'))
-      .mockResolvedValueOnce('revoked' as never);
-    const userStillExists = async () =>
-      (await pool.query('SELECT 1 FROM users WHERE id = $1', [owner.userId])).rowCount === 1;
+      .mockResolvedValue('already_revoked' as never);
+    const retry = vi.spyOn(revoker, 'retryRevokeCredential').mockResolvedValue('revoked' as never);
+    const userExists = async (userId: string) =>
+      (await pool.query('SELECT 1 FROM users WHERE id = $1', [userId])).rowCount === 1;
 
     try {
-      const missingCode = await http().delete('/api/v1/users/me').set(bearer(owner.accessToken));
-      expect(missingCode.status).toBe(422);
-      expect(missingCode.body).toMatchObject({ code: 'APPLE_AUTHORIZATION_CODE_REQUIRED' });
-      expect(await userStillExists()).toBe(true);
+      // Missing authorization code: deletion proceeds and no Apple call is attempted.
+      const noCode = await signIn('apple-sub-revocation-no-code');
+      const missingCode = await http().delete('/api/v1/users/me').set(bearer(noCode.accessToken));
+      expect(missingCode.status).toBe(204);
+      expect(await userExists(noCode.userId)).toBe(false);
+      expect(revoke).not.toHaveBeenCalled();
 
-      const failedRevoke = await http()
+      // Already revoked/expired code is treated as success.
+      const already = await signIn('apple-sub-revocation-already');
+      const alreadyDeleted = await http()
         .delete('/api/v1/users/me')
-        .set(bearer(owner.accessToken))
-        .send({ authorizationCode: 'apple-code-1' });
-      expect(failedRevoke.status).toBe(502);
-      expect(failedRevoke.body).toMatchObject({ code: 'APPLE_REVOCATION_FAILED' });
-      expect(await userStillExists()).toBe(true);
-      expect(revoke).toHaveBeenCalledWith('apple-code-1');
+        .set(bearer(already.accessToken))
+        .send({ authorizationCode: 'expired-code' });
+      expect(alreadyDeleted.status).toBe(204);
+      expect(revoke).toHaveBeenCalledWith('expired-code');
+      expect(await userExists(already.userId)).toBe(false);
 
-      const deleted = await http()
+      // Transient failure: account is still deleted and the encrypted credential is retried
+      // asynchronously through the outbox.
+      const transientUser = await signIn('apple-sub-revocation-transient');
+      revoke.mockRejectedValueOnce(
+        new AppleRevocationTransientError('apple 503', {
+          kind: 'refresh_token',
+          value: 'apple-refresh-secret',
+        }),
+      );
+      const transientDeleted = await http()
         .delete('/api/v1/users/me')
-        .set(bearer(owner.accessToken))
-        .send({ authorizationCode: 'apple-code-2' });
-      expect(deleted.status).toBe(204);
-      expect(revoke).toHaveBeenCalledTimes(2);
-      expect(await userStillExists()).toBe(false);
+        .set(bearer(transientUser.accessToken))
+        .send({ authorizationCode: 'apple-code-transient' });
+      expect(transientDeleted.status).toBe(204);
+      expect(await userExists(transientUser.userId)).toBe(false);
+      await vi.waitFor(
+        () =>
+          expect(retry).toHaveBeenCalledWith({
+            kind: 'refresh_token',
+            value: 'apple-refresh-secret',
+          }),
+        { timeout: 10_000 },
+      );
+
+      // The outbox payload never stores the raw credential.
+      const messages = await pool.query(
+        "SELECT payload::text AS payload FROM nest_outbox.messages WHERE topic = 'apple.revocation.retry'",
+      );
+      for (const row of messages.rows as { payload: string }[]) {
+        expect(row.payload).not.toContain('apple-refresh-secret');
+        expect(row.payload).not.toContain('apple-code-transient');
+      }
+
+      // A permanent Apple error (e.g. invalid_client) also must not prevent deletion.
+      const permanentUser = await signIn('apple-sub-revocation-permanent');
+      revoke.mockRejectedValueOnce(new Error('Apple token exchange failed (status=400, error=invalid_client)'));
+      const permanentDeleted = await http()
+        .delete('/api/v1/users/me')
+        .set(bearer(permanentUser.accessToken))
+        .send({ authorizationCode: 'apple-code-permanent' });
+      expect(permanentDeleted.status).toBe(204);
+      expect(await userExists(permanentUser.userId)).toBe(false);
     } finally {
       configured.mockRestore();
       revoke.mockRestore();
+      retry.mockRestore();
     }
   });
 

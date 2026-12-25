@@ -15,19 +15,25 @@ export interface AiUsageAmounts {
 
 export interface ReserveAiCallInput {
   tenantId: string;
+  userId: string | null;
   feature: string;
+  provider: string | null;
+  model: string | null;
+  requestId: string | null;
   maxTokens: number;
   maxCalls: number;
-  /** Worst-case token budget held while the provider call is in flight. */
+  /** Worst-case token budget (estimated input + output budget) held while the call is in flight. */
   reservedTokens: number;
 }
 
 export interface ReserveAiCallResult {
   period: string;
+  reservationId: string | null;
   deniedResource: 'aiTokens' | 'aiCalls' | null;
 }
 
 export interface ReconcileAiRunInput {
+  reservationId: string;
   tenantId: string;
   userId: string | null;
   feature: string;
@@ -56,10 +62,11 @@ const nonNegativeInt = (value: number | undefined): number =>
 
 /**
  * Monthly AI quota ledger:
- * - `reserveCall` atomically locks the tenant total row, checks quotas and reserves one call plus
- *   a token budget before the provider call, so concurrent requests cannot all pass a stale check.
- * - `reconcileRun` inserts the usage event and replaces the reservation with actual tokens in one
- *   transaction. If reconciliation fails, the reservation stays booked (fail-safe over-count).
+ * - `reserveCall` atomically locks the tenant total row, checks quotas, reserves one call plus a
+ *   token budget and writes a `pending` usage event in the same transaction.
+ * - `reconcileRun` settles that pending event and replaces the reservation with actual tokens in
+ *   one transaction. If reconciliation fails the `pending` row remains, so
+ *   `finalizeStaleReservations` can release the leftover reservation and mark the event `error`.
  * - `recordQuotaDenied` writes the audit event only and does not consume calls/tokens.
  */
 @Injectable()
@@ -73,16 +80,29 @@ export class AiMeterService {
 
   async reserveCall(input: ReserveAiCallInput): Promise<ReserveAiCallResult> {
     const period = aiPeriodOf(new Date());
-    const outcome = await this.db.transaction(async (tx) =>
-      this.repository.reserveCall(tx, {
+    const outcome = await this.db.transaction(async (tx) => {
+      const reserved = await this.repository.reserveCall(tx, {
         tenantId: input.tenantId,
         period,
         reservedTokens: input.reservedTokens,
         maxTokens: input.maxTokens,
         maxCalls: input.maxCalls,
-      }),
-    );
-    return { period, deniedResource: outcome.deniedResource };
+      });
+      if (reserved.deniedResource) {
+        return { deniedResource: reserved.deniedResource, reservationId: null };
+      }
+      const event = await this.repository.insertPendingUsageEvent(tx, {
+        tenantId: input.tenantId,
+        userId: input.userId,
+        feature: input.feature,
+        provider: input.provider,
+        model: input.model,
+        reservedTokens: input.reservedTokens,
+        requestId: input.requestId,
+      });
+      return { deniedResource: null, reservationId: event.id };
+    });
+    return { period, ...outcome };
   }
 
   async reconcileRun(input: ReconcileAiRunInput): Promise<void> {
@@ -92,12 +112,7 @@ export class AiMeterService {
 
     try {
       await this.db.transaction(async (tx) => {
-        await this.repository.insertUsageEvent(tx, {
-          tenantId: input.tenantId,
-          userId: input.userId,
-          feature: input.feature,
-          provider: input.provider,
-          model: input.model,
+        const updated = await this.repository.updateUsageEvent(tx, input.reservationId, {
           status: input.status,
           inputTokens,
           outputTokens,
@@ -106,9 +121,11 @@ export class AiMeterService {
             input.latencyMs === undefined || input.latencyMs === null
               ? null
               : nonNegativeInt(input.latencyMs),
-          requestId: input.requestId ?? null,
           errorCode: input.errorCode ?? null,
         });
+        if (!updated) {
+          throw new Error('AI reservation missing or already reconciled');
+        }
         await this.repository.reconcileReservedUsage(tx, {
           tenantId: input.tenantId,
           period: input.period,
@@ -128,6 +145,50 @@ export class AiMeterService {
     }
   }
 
+  /**
+   * Releases reservations left `pending` past the cutoff (process crash after reserve, or a
+   * failed reconciliation). The pending row is the replayable record; settling it and adjusting
+   * counters happen in one transaction and only when the row is still `pending`.
+   */
+  async finalizeStaleReservations(olderThan: Date, limit = 100): Promise<number> {
+    const stale = await this.repository.findStalePendingUsageEvents(olderThan, limit);
+    let released = 0;
+    for (const event of stale) {
+      try {
+        const settled = await this.db.transaction(async (tx) => {
+          const updated = await this.repository.updateUsageEvent(tx, event.id, {
+            status: 'error',
+            inputTokens: 0,
+            outputTokens: 0,
+            totalTokens: 0,
+            latencyMs: null,
+            errorCode: 'reconcile_timeout',
+          });
+          if (!updated) {
+            return false;
+          }
+          await this.repository.releaseStaleReservation(tx, {
+            tenantId: event.tenantId,
+            period: aiPeriodOf(event.createdAt),
+            feature: event.feature,
+            reservedTokens: event.reservedTokens,
+          });
+          return true;
+        });
+        if (settled) {
+          released += 1;
+        }
+      } catch (error) {
+        this.logger.error(
+          `Failed to release stale AI reservation (event=${event.id}, tenant=${event.tenantId}): ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
+      }
+    }
+    return released;
+  }
+
   async recordQuotaDenied(input: RecordQuotaDeniedInput): Promise<void> {
     try {
       await this.db.transaction(async (tx) => {
@@ -138,6 +199,7 @@ export class AiMeterService {
           provider: input.provider,
           model: input.model,
           status: 'quota_denied',
+          reservedTokens: 0,
           inputTokens: 0,
           outputTokens: 0,
           totalTokens: 0,
