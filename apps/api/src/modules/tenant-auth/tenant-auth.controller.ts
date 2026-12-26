@@ -13,14 +13,8 @@ import {
   type TokenPair,
   type UpdateTenantProfileInput,
 } from '@starter/contracts';
-import { ApiZodBody } from '@shared/zod-openapi.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
 import { UsersRepository } from '@modules/users/users.repository.js';
-import {
-  appleSignInPipe,
-  refreshTokenPipe,
-  updateTenantProfilePipe,
-} from './dto/apple-sign-in.dto.js';
 import { TenantAuthService } from './tenant-auth.service.js';
 import type { SessionUser } from './tenant-auth.types.js';
 
@@ -40,8 +34,7 @@ export class TenantAuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
   @ApiOperation({ summary: 'Sign in with an Apple identity token' })
-  @ApiZodBody(appleSignInSchema)
-  appleSignIn(@Body(appleSignInPipe) body: AppleSignInInput): Promise<AppleSignInResponse> {
+  appleSignIn(@Body({ schema: appleSignInSchema }) body: AppleSignInInput): Promise<AppleSignInResponse> {
     return this.tenantAuthService.appleSignIn(body);
   }
 
@@ -51,8 +44,7 @@ export class TenantAuthController {
   @HttpCode(200)
   @Throttle({ default: { ttl: 60_000, limit: 30 } })
   @ApiOperation({ summary: 'Rotate a refresh token for a new access/refresh pair' })
-  @ApiZodBody(refreshTokenSchema)
-  refresh(@Body(refreshTokenPipe) body: RefreshTokenInput): Promise<TokenPair> {
+  refresh(@Body({ schema: refreshTokenSchema }) body: RefreshTokenInput): Promise<TokenPair> {
     return this.tenantAuthService.refresh(body.refreshToken);
   }
 
@@ -61,8 +53,7 @@ export class TenantAuthController {
   @Can.Anyone()
   @HttpCode(200)
   @ApiOperation({ summary: 'Revoke the refresh-token family holding this token' })
-  @ApiZodBody(refreshTokenSchema)
-  revoke(@Body(refreshTokenPipe) body: RefreshTokenInput): Promise<{ revoked: boolean }> {
+  revoke(@Body({ schema: refreshTokenSchema }) body: RefreshTokenInput): Promise<{ revoked: boolean }> {
     return this.tenantAuthService.revoke(body.refreshToken);
   }
 
@@ -76,10 +67,9 @@ export class TenantAuthController {
   @Patch('me')
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Update the current tenant user profile' })
-  @ApiZodBody(updateTenantProfileSchema)
   async updateMe(
     @CurrentUser() user: SessionUser,
-    @Body(updateTenantProfilePipe) body: UpdateTenantProfileInput,
+    @Body({ schema: updateTenantProfileSchema }) body: UpdateTenantProfileInput,
   ): Promise<SessionUser> {
     const updated = await this.usersRepository.updateDisplayName(user.id, body.displayName ?? null);
     return updated ?? user;

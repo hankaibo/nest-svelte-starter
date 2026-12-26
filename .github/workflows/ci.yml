@@ -34,7 +34,7 @@ jobs:
       - name: Lint
         run: pnpm lint
 
-      - name: Unit tests (API + Web)
+      - name: Unit tests (contracts + API + Web)
         run: pnpm test
 
   api-e2e:

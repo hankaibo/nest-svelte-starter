@@ -13,8 +13,6 @@ import {
   type AdminStatusInput,
   type AdminUser,
 } from '@starter/contracts';
-import { zBody } from '@shared/zod-validation.pipe.js';
-import { ApiZodBody } from '@shared/zod-openapi.js';
 import type { PlatformAdminRow } from '@core/database/schema/index.js';
 import { AdminAuthGuard } from './admin-auth.guard.js';
 import { AdminAuthService } from './admin-auth.service.js';
@@ -39,39 +37,36 @@ export class AdminAccountsController {
   @ApiOperation({ summary: 'List platform governance audit events (superadmin only)' })
   listAuditEvents(
     @AdminCurrentUser() actor: PlatformAdminRow,
-    @Query(zBody(adminPlatformAuditQuerySchema)) query: AdminPlatformAuditQuery,
+    @Query({ schema: adminPlatformAuditQuerySchema }) query: AdminPlatformAuditQuery,
   ): Promise<AdminPlatformAuditEvent[]> {
     return this.adminAuthService.listPlatformAuditEvents(actor.id, query.limit);
   }
 
   @Post()
   @ApiOperation({ summary: 'Create a platform admin (superadmin only; strong password required)' })
-  @ApiZodBody(adminCreateSchema)
   create(
     @AdminCurrentUser() actor: PlatformAdminRow,
-    @Body(zBody(adminCreateSchema)) body: AdminCreateInput,
+    @Body({ schema: adminCreateSchema }) body: AdminCreateInput,
   ): Promise<AdminUser> {
     return this.adminAuthService.createAdmin(actor.id, body);
   }
 
   @Patch(':id/status')
   @ApiOperation({ summary: 'Enable or disable a platform admin; disabling revokes existing JWTs' })
-  @ApiZodBody(adminStatusSchema)
   setStatus(
     @AdminCurrentUser() actor: PlatformAdminRow,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(zBody(adminStatusSchema)) body: AdminStatusInput,
+    @Body({ schema: adminStatusSchema }) body: AdminStatusInput,
   ): Promise<AdminUser> {
     return this.adminAuthService.setAdminStatus(actor.id, id, body.disabled);
   }
 
   @Post(':id/reset-password')
   @ApiOperation({ summary: 'Reset another admin password (superadmin only); existing JWTs are revoked' })
-  @ApiZodBody(adminResetPasswordSchema)
   resetPassword(
     @AdminCurrentUser() actor: PlatformAdminRow,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(zBody(adminResetPasswordSchema)) body: AdminResetPasswordInput,
+    @Body({ schema: adminResetPasswordSchema }) body: AdminResetPasswordInput,
   ): Promise<AdminUser> {
     return this.adminAuthService.resetPassword(actor.id, id, body);
   }

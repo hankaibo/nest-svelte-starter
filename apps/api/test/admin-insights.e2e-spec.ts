@@ -215,7 +215,7 @@ describe('Admin insights: files, audit logs and outbox events (e2e)', () => {
     expect(adminFilesResponseSchema.parse(firstPage.body).hasNextPage).toBe(true);
 
     const invalid = await http().get('/api/v1/admin/files?limit=500').set(bearer(adminToken));
-    expect(invalid.status).toBe(422);
+    expect(invalid.status).toBe(400);
   });
 
   it('lists audit logs with tenant names, action and actor filters', async () => {
@@ -323,6 +323,6 @@ describe('Admin insights: files, audit logs and outbox events (e2e)', () => {
     expect(body.deadLetters[0].failedAt).toBe(new Date(now - 1000).toISOString());
 
     const invalid = await http().get('/api/v1/admin/events?limit=0').set(bearer(adminToken));
-    expect(invalid.status).toBe(422);
+    expect(invalid.status).toBe(400);
   });
 });

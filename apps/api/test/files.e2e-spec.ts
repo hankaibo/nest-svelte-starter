@@ -288,17 +288,17 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
     expect((await uploadFile(owner.accessToken, tenantId, avif, { contentType: 'image/avif' })).status).toBe(415);
 
     // Input validation: missing/invalid purpose, invalid visibility, missing file, single-file limit.
-    expect((await uploadFile(owner.accessToken, tenantId, PNG, {}, false)).status).toBe(422);
+    expect((await uploadFile(owner.accessToken, tenantId, PNG, {}, false)).status).toBe(400);
     expect(
       (await uploadFile(owner.accessToken, tenantId, PNG, { purpose: 'Not Valid!' })).status,
-    ).toBe(422);
+    ).toBe(400);
     const badVisibility = await http()
       .post(`/api/v1/tenants/${tenantId}/files`)
       .set(bearer(owner.accessToken))
       .field('purpose', 'clothing')
       .field('visibility', 'unlisted')
       .attach('file', PNG, { filename: 'test.png', contentType: 'image/png' });
-    expect(badVisibility.status).toBe(422);
+    expect(badVisibility.status).toBe(400);
     const missingFile = await http()
       .post(`/api/v1/tenants/${tenantId}/files`)
       .set(bearer(owner.accessToken))
@@ -490,12 +490,12 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
       .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
       .set(bearer(owner.accessToken))
       .send({ purpose: 'clothing', contentType: 'image/gif', sizeBytes: PNG.length });
-    expect(badType.status).toBe(422);
+    expect(badType.status).toBe(400);
     const badSize = await http()
       .post(`/api/v1/tenants/${tenantId}/files/upload-intents`)
       .set(bearer(owner.accessToken))
       .send({ purpose: 'clothing', contentType: 'image/png', sizeBytes: 0 });
-    expect(badSize.status).toBe(422);
+    expect(badSize.status).toBe(400);
     const otherTenant = await createTenant(owner.accessToken, 'Other Direct Files');
     expect(
       (
@@ -658,10 +658,10 @@ describe('tenant files v2, signed URLs and avatar (e2e)', () => {
     ).toBe(400);
     expect(
       (await http().get(`/api/v1/tenants/${tenantId}/files?purpose=UPPER`).set(bearer(owner.accessToken))).status,
-    ).toBe(422);
+    ).toBe(400);
     expect(
       (await http().get(`/api/v1/tenants/${tenantId}/files?limit=0`).set(bearer(owner.accessToken))).status,
-    ).toBe(422);
+    ).toBe(400);
     expect((await http().get(`/api/v1/tenants/${tenantId}/files`)).status).toBe(401);
   });
 

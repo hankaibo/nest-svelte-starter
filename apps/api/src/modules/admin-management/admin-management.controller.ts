@@ -1,16 +1,8 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
+  adminQuerySchema,
   setTenantStatusSchema,
   setTenantUserStatusSchema,
   type AdminQuery,
@@ -20,15 +12,9 @@ import {
   type SetTenantUserStatusInput,
   type Tenant,
 } from '@starter/contracts';
-import { ApiZodBody } from '@shared/zod-openapi.js';
 import { HealthService } from '@core/health/health.service.js';
 import { AdminAuthGuard } from '@modules/platform-admin/admin-auth.guard.js';
 import { AdminManagementService } from './admin-management.service.js';
-import {
-  adminQueryPipe,
-  setTenantStatusPipe,
-  setTenantUserStatusPipe,
-} from './dto/admin-management.dto.js';
 
 @ApiTags('admin-management')
 @ApiBearerAuth()
@@ -49,7 +35,7 @@ export class AdminManagementController {
 
   @Get('tenants')
   @ApiOperation({ summary: 'List tenants (paginated, optional search)' })
-  listTenants(@Query(adminQueryPipe) query: AdminQuery) {
+  listTenants(@Query({ schema: adminQuerySchema }) query: AdminQuery) {
     return this.adminManagementService.listTenants(query);
   }
 
@@ -61,17 +47,16 @@ export class AdminManagementController {
 
   @Patch('tenants/:id/status')
   @ApiOperation({ summary: 'Enable or disable a tenant (disabling revokes member refresh tokens)' })
-  @ApiZodBody(setTenantStatusSchema)
   setTenantStatus(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(setTenantStatusPipe) body: SetTenantStatusInput,
+    @Body({ schema: setTenantStatusSchema }) body: SetTenantStatusInput,
   ): Promise<Tenant> {
     return this.adminManagementService.setTenantStatus(id, body);
   }
 
   @Get('users')
   @ApiOperation({ summary: 'List tenant users (paginated, optional search)' })
-  listUsers(@Query(adminQueryPipe) query: AdminQuery) {
+  listUsers(@Query({ schema: adminQuerySchema }) query: AdminQuery) {
     return this.adminManagementService.listUsers(query);
   }
 
@@ -83,10 +68,9 @@ export class AdminManagementController {
 
   @Patch('users/:id/status')
   @ApiOperation({ summary: 'Enable or disable a tenant user (disabling revokes refresh tokens)' })
-  @ApiZodBody(setTenantUserStatusSchema)
   setUserStatus(
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(setTenantUserStatusPipe) body: SetTenantUserStatusInput,
+    @Body({ schema: setTenantUserStatusSchema }) body: SetTenantUserStatusInput,
   ): Promise<{ disabled: boolean }> {
     return this.adminManagementService.setUserStatus(id, body);
   }

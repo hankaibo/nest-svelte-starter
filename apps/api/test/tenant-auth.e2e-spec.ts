@@ -110,14 +110,17 @@ describe('tenant auth lifecycle (e2e)', () => {
     expect(invalid.status).toBe(401);
   });
 
-  it('rejects tenant creation with an invalid body as 422', async () => {
+  it('rejects tenant creation with an invalid body as 400', async () => {
     const signedIn = await signIn('apple-sub-invalid');
     const res = await request(app.getHttpServer())
       .post('/api/v1/tenants')
       .set('Authorization', `Bearer ${signedIn.body.accessToken}`)
       .send({ name: '   ' });
-    expect(res.status).toBe(422);
-    expect(res.body).toMatchObject({ statusCode: 422, message: 'Validation failed' });
+    expect(res.status).toBe(400);
+    expect(res.body.statusCode).toBe(400);
+    expect(typeof res.body.message).toBe('string');
+    expect(res.body.message.length).toBeGreaterThan(0);
+    expect(res.body).not.toHaveProperty('errors');
   });
 
   it('rotates refresh tokens, rejects reuse and revokes the family', async () => {

@@ -16,6 +16,9 @@ process.env.API_PREFIX = 'api';
 process.env.APP_LOG_LEVEL = 'silent';
 process.env.WEB_ORIGINS = 'http://localhost:5173, https://admin.mypandora.test/';
 process.env.DATABASE_LOGGING = 'false';
+// Keep the hourly cron timer scheduled (suites finish in seconds and close before it fires),
+// while allowing direct OutboxMaintenanceService.cleanup() tests to run.
+process.env.OUTBOX_CLEANUP_ENABLED = 'true';
 process.env.AUTH_JWT_SECRET = 'e2e-tenant-secret-that-is-longer-than-32-bytes!!';
 process.env.AUTH_JWT_ISSUER = 'nest-svelte-starter';
 process.env.AUTH_JWT_AUDIENCE = 'ios';

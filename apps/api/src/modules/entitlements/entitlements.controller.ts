@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Put,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Put, UseGuards } from '@nestjs/common';
 import { AuthenticationGuard } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -25,8 +17,6 @@ import { AdminCurrentUser } from '@modules/platform-admin/admin-current-user.dec
 import { CurrentMembership, type Membership } from '@modules/tenants/membership.js';
 import { TenantGuard } from '@modules/tenants/tenant.guard.js';
 import { TenantPolicy } from '@modules/tenants/tenant-policy.js';
-import { zBody } from '@shared/zod-validation.pipe.js';
-import { ApiZodBody } from '@shared/zod-openapi.js';
 import { AdminEntitlementsService } from './admin-entitlements.service.js';
 import { EntitlementService } from './entitlement.service.js';
 
@@ -66,22 +56,20 @@ export class AdminEntitlementsController {
 
   @Put('tenants/:id/plan')
   @ApiOperation({ summary: 'Change the tenant plan (downgrade keeps existing data)' })
-  @ApiZodBody(updateTenantPlanSchema)
   setPlan(
     @AdminCurrentUser() admin: PlatformAdminRow,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(zBody(updateTenantPlanSchema)) body: UpdateTenantPlanInput,
+    @Body({ schema: updateTenantPlanSchema }) body: UpdateTenantPlanInput,
   ): Promise<Tenant> {
     return this.adminEntitlementsService.setPlan(admin.id, id, body);
   }
 
   @Put('tenants/:id/quota-overrides')
   @ApiOperation({ summary: 'Replace the tenant quota overrides' })
-  @ApiZodBody(replaceQuotaOverridesSchema)
   replaceOverrides(
     @AdminCurrentUser() admin: PlatformAdminRow,
     @Param('id', ParseUUIDPipe) id: string,
-    @Body(zBody(replaceQuotaOverridesSchema)) body: ReplaceQuotaOverridesInput,
+    @Body({ schema: replaceQuotaOverridesSchema }) body: ReplaceQuotaOverridesInput,
   ): Promise<TenantEntitlements> {
     return this.adminEntitlementsService.replaceOverrides(admin.id, id, body);
   }

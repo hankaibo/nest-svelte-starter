@@ -267,7 +267,7 @@ describe('AI gateway, provider admin and usage metering (e2e)', () => {
           apiKey: 'sk-12345678',
         })
       ).status,
-    ).toBe(422);
+    ).toBe(400);
     expect(
       (
         await http().post('/api/v1/admin/ai-providers').set(bearer(adminToken)).send({
@@ -276,11 +276,11 @@ describe('AI gateway, provider admin and usage metering (e2e)', () => {
           apiKey: 'short',
         })
       ).status,
-    ).toBe(422);
+    ).toBe(400);
     expect(
       (await http().patch(`/api/v1/admin/ai-providers/${created.body.id}`).set(bearer(adminToken)).send({}))
         .status,
-    ).toBe(422);
+    ).toBe(400);
     expect(
       (
         await http()

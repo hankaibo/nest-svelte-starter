@@ -89,7 +89,7 @@ describe('platform admin management (e2e)', () => {
       .post('/api/v1/admin/admins')
       .set(auth)
       .send({ email: secondEmail, password: 'password123' });
-    expect(weak.status).toBe(422);
+    expect(weak.status).toBe(400);
     const created = await http()
       .post('/api/v1/admin/admins')
       .set(auth)
@@ -204,7 +204,7 @@ describe('platform admin management (e2e)', () => {
       .post('/api/v1/admin/auth/change-password')
       .set(auth)
       .send({ currentPassword: ADMIN_PASSWORD, newPassword: 'short' });
-    expect(weakChange.status).toBe(422);
+    expect(weakChange.status).toBe(400);
     const changed = await http()
       .post('/api/v1/admin/auth/change-password')
       .set(auth)

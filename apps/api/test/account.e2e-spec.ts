@@ -312,7 +312,7 @@ describe('account export and deletion (e2e)', () => {
       .delete('/api/v1/users/me')
       .set(bearer(owner.accessToken))
       .send({ authorizationCode: '' });
-    expect(badBody.status).toBe(422);
+    expect(badBody.status).toBe(400);
     expect((await pool.query('SELECT 1 FROM users WHERE id = $1', [owner.userId])).rowCount).toBe(1);
 
     const deleted = await http()

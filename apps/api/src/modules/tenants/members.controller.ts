@@ -12,13 +12,7 @@ import {
 import { AuthenticationGuard } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import {
-  changeMemberRoleSchema,
-  type ChangeMemberRoleInput,
-  type TenantMember,
-} from '@starter/contracts';
-import { zBody } from '@shared/zod-validation.pipe.js';
-import { ApiZodBody } from '@shared/zod-openapi.js';
+import { changeMemberRoleSchema, type ChangeMemberRoleInput, type TenantMember } from '@starter/contracts';
 import { CurrentMembership, MinRole, type Membership } from './membership.js';
 import { TenantGuard } from './tenant.guard.js';
 import { TenantPolicy } from './tenant-policy.js';
@@ -46,11 +40,10 @@ export class MembersController {
   @Patch(':userId')
   @MinRole('admin')
   @ApiOperation({ summary: 'Change a member role (admins manage admin/member; owners manage all)' })
-  @ApiZodBody(changeMemberRoleSchema)
   changeRole(
     @CurrentMembership() membership: Membership,
     @Param('userId', ParseUUIDPipe) userId: string,
-    @Body(zBody(changeMemberRoleSchema)) dto: ChangeMemberRoleInput,
+    @Body({ schema: changeMemberRoleSchema }) dto: ChangeMemberRoleInput,
   ): Promise<TenantMember> {
     return this.membersService.changeRole(membership, userId, dto.role);
   }

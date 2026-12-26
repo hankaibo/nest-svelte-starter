@@ -322,7 +322,7 @@ describe('tenant members and last-owner protection (e2e)', () => {
     expect(limited.body[0].action).toBe('member.removed');
 
     const invalid = await http().get(`${auditUrl}?limit=0`).set(auth(owner.accessToken));
-    expect(invalid.status).toBe(422);
+    expect(invalid.status).toBe(400);
   });
 
   it('serializes concurrent demotions of two owners across 10 tenants (one succeeds, one is refused)', async () => {

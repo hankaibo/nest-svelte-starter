@@ -1,7 +1,6 @@
-import { type INestApplication, VersioningType } from '@nestjs/common';
+import { type INestApplication, StandardSchemaValidationPipe, VersioningType } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import helmet from 'helmet';
 import { Logger as PinoLoggerService } from 'nestjs-pino';
 
 import type { AppConfig } from '@core/config/app-config.type.js';
@@ -20,11 +19,12 @@ export function configureApp(app: INestApplication): INestApplication {
   }
 
   app.useLogger(app.get(PinoLoggerService));
-  app.use(helmet());
+  app.useSecurityHeaders();
   app.enableCors({ origin: webOrigins, credentials: true });
 
   app.setGlobalPrefix(apiPrefix);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+  app.useGlobalPipes(new StandardSchemaValidationPipe());
 
   // Cross-site request forgery checks for browser requests (Origin / Fetch Metadata).
   app.enableCsrfProtection({ trustedOrigins: webOrigins });

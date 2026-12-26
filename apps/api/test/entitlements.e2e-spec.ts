@@ -215,7 +215,7 @@ describe('tenant entitlements and quota (e2e)', () => {
       .put(`/api/v1/admin/tenants/${tenantId}/plan`)
       .set(bearer(adminToken))
       .send({ plan: '' });
-    expect(emptyPlan.status).toBe(422);
+    expect(emptyPlan.status).toBe(400);
 
     const missingTenant = await http()
       .put('/api/v1/admin/tenants/00000000-0000-4000-8000-000000000000/plan')
@@ -271,17 +271,17 @@ describe('tenant entitlements and quota (e2e)', () => {
           { key: 'storageBytes', value: 2 },
         ],
       });
-    expect(duplicate.status).toBe(422);
+    expect(duplicate.status).toBe(400);
     const badKey = await http()
       .put(`/api/v1/admin/tenants/${tenantId}/quota-overrides`)
       .set(bearer(adminToken))
       .send({ overrides: [{ key: 'nope', value: 1 }] });
-    expect(badKey.status).toBe(422);
+    expect(badKey.status).toBe(400);
     const negative = await http()
       .put(`/api/v1/admin/tenants/${tenantId}/quota-overrides`)
       .set(bearer(adminToken))
       .send({ overrides: [{ key: 'storageBytes', value: -1 }] });
-    expect(negative.status).toBe(422);
+    expect(negative.status).toBe(400);
 
     const audit = await http()
       .get(`/api/v1/tenants/${tenantId}/audit-events`)

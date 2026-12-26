@@ -195,6 +195,24 @@ describe('parseApiResponse()', () => {
 		expect((error as ApiError).message).toBe('第一行，第二行');
 	});
 
+	it('shows the string message from a 400 schema validation envelope without field errors', async () => {
+		const message = 'name: Invalid string: must contain at least 1 character(s)';
+		const response = new Response(
+			JSON.stringify({
+				statusCode: 400,
+				message,
+				path: '/api/v1/tenants',
+				timestamp: new Date().toISOString()
+			}),
+			{ status: 400 }
+		);
+		const error = await parseApiResponse(response).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(ApiError);
+		expect((error as ApiError).status).toBe(400);
+		expect((error as ApiError).errors).toBeUndefined();
+		expect(errorMessage(error)).toBe(message);
+	});
+
 	it('replaces 5xx upstream payloads with a generic message', async () => {
 		const response = new Response(
 			JSON.stringify({

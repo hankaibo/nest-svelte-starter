@@ -1,13 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Patch,
-  Post,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, UseGuards } from '@nestjs/common';
 import { AuthenticationGuard, CurrentUser } from '@nestjs/authentication';
 import { AuthorizationGuard, Can } from '@nestjs/authorization';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
@@ -19,8 +10,6 @@ import {
   type Tenant,
   type UpdateTenantInput,
 } from '@starter/contracts';
-import { zBody } from '@shared/zod-validation.pipe.js';
-import { ApiZodBody } from '@shared/zod-openapi.js';
 import type { SessionUser } from '@modules/tenant-auth/tenant-auth.types.js';
 import { CurrentMembership, MinRole, type Membership } from './membership.js';
 import { TenantGuard } from './tenant.guard.js';
@@ -45,10 +34,9 @@ export class TenantsController {
   @UseGuards(AuthenticationGuard, AuthorizationGuard)
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Create a tenant; the caller becomes its first owner' })
-  @ApiZodBody(createTenantSchema)
   create(
     @CurrentUser() user: SessionUser,
-    @Body(zBody(createTenantSchema)) dto: CreateTenantInput,
+    @Body({ schema: createTenantSchema }) dto: CreateTenantInput,
   ): Promise<MyTenant> {
     return this.tenantsService.create(user.id, dto);
   }
@@ -56,7 +44,7 @@ export class TenantsController {
   @Post('personal')
   @UseGuards(AuthenticationGuard, AuthorizationGuard)
   @Can(TenantPolicy, 'signedIn')
-  @ApiOperation({ summary: 'Get or create the caller\'s personal tenant (idempotent)' })
+  @ApiOperation({ summary: "Get or create the caller's personal tenant (idempotent)" })
   ensurePersonal(@CurrentUser() user: SessionUser): Promise<MyTenant> {
     return this.tenantsService.ensurePersonal(user.id);
   }
@@ -66,11 +54,10 @@ export class TenantsController {
   @MinRole('owner')
   @Can(TenantPolicy, 'signedIn')
   @ApiOperation({ summary: 'Rename a tenant (owner only)' })
-  @ApiZodBody(updateTenantSchema)
   rename(
     @CurrentMembership() membership: Membership,
     @Param('tenantId', ParseUUIDPipe) _tenantId: string,
-    @Body(zBody(updateTenantSchema)) dto: UpdateTenantInput,
+    @Body({ schema: updateTenantSchema }) dto: UpdateTenantInput,
   ): Promise<Tenant> {
     return this.tenantsService.rename(membership, dto);
   }
